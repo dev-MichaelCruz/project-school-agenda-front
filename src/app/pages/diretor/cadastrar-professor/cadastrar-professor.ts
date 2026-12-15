@@ -56,7 +56,7 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
   });
 
   ngOnInit(): void {
-    this.classroomsService.getAllClassrooms().subscribe({
+    this.classroomsService.getAll().subscribe({
       next: (res) => {
         this.turmasDisponiveis = res;
       },
@@ -70,7 +70,7 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
   }
 
   ngAfterViewInit(): void {
-    if (this.modalElement?.nativeElement) {
+    if (typeof bootstrap !== 'undefined' && this.modalElement?.nativeElement) {
       this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
     }
   }
@@ -130,7 +130,7 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
       classroomIds,
     };
 
-    this.teachersService.cadastrarProfessor(professorDTO).subscribe({
+    this.teachersService.create(professorDTO).subscribe({
       next: (response) => {
         this.abrirModal('Sucesso', `Professor ${response.name} cadastrado com sucesso!`);
 

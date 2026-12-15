@@ -23,6 +23,7 @@ import { ClassroomsService } from '../../../services/classrooms/classrooms.servi
 
 import { Student } from '../../../models/students.dto';
 import { Classroom } from '../../../models/classrooms.dto';
+import { SelectableAluno } from '../../../models/selectable';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
 
@@ -52,10 +53,10 @@ export class AdicionarAnotacoes implements AfterViewInit {
   etapa = signal<'turma' | 'aluno' | 'form'>('turma');
 
   turmaSelecionada = signal<Classroom | null>(null);
-  alunoSelecionado = signal<Student | null>(null);
+  alunoSelecionado = signal<SelectableAluno | null>(null);
 
   turmas = signal<Classroom[]>([]);
-  alunos = signal<Student[]>([]);
+  alunos = signal<SelectableAluno[]>([]);
 
   modalMensagem = signal('');
 
@@ -64,7 +65,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
   private modalInstance: any;
 
   ngAfterViewInit() {
-    if (this.modalElement?.nativeElement) {
+    if (typeof bootstrap !== 'undefined' && this.modalElement?.nativeElement) {
       this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
     }
   }
@@ -79,7 +80,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
       if (role === roleEnum.RESPONSIBLE) {
         this.etapa.set('aluno');
 
-        this.studentsService.getMyStudentsAsResponsible().subscribe({
+        this.studentsService.myStudentsAsResponsible().subscribe({
           next: (res) => this.alunos.set(res),
           error: () => this.alunos.set([]),
         });
@@ -87,7 +88,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
 
       // TEACHER → BUSCAR TURMAS
       if (role === roleEnum.TEACHER) {
-        this.classroomsService.getMyClassrooms().subscribe({
+        this.classroomsService.myClassrooms().subscribe({
           next: (res) => this.turmas.set(res),
           error: (err) => {
             console.error(err);
@@ -117,7 +118,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
   }
 
   atualizarTurmas(): void {
-    this.classroomsService.getMyClassrooms().subscribe({
+    this.classroomsService.myClassrooms().subscribe({
       next: (turmas) => this.turmas.set(turmas),
       error: () => this.abrirModal('Não foi possível atualizar as turmas.'),
     });
@@ -126,7 +127,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
   atualizarAlunos(): void {
     const turma = this.turmaSelecionada();
     const request = this.role() === roleEnum.RESPONSIBLE
-      ? this.studentsService.getMyStudentsAsResponsible()
+      ? this.studentsService.myStudentsAsResponsible()
       : turma ? this.classroomsService.getStudentsByClassroom(turma.id) : null;
 
     request?.subscribe({
@@ -135,7 +136,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
     });
   }
 
-  selecionarAluno(aluno: Student): void {
+  selecionarAluno(aluno: SelectableAluno): void {
     this.alunoSelecionado.set(aluno);
     this.etapa.set('form');
     focusMainHeading();
@@ -163,7 +164,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
         ? !dados.privado
         : true; // responsible sempre é true
 
-    this.notesService.createNote(aluno.id,
+    this.notesService.create(aluno.id,
       dados.texto,
       visibleToResponsible,
       dados.imagem).subscribe({

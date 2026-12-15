@@ -53,7 +53,7 @@ export class GerenciarTurmas implements OnInit {
 
     this.estadoDados.set('loading');
 
-    this.classroomsService.getAllClassrooms().pipe(
+    this.classroomsService.getAll().pipe(
       timeout(DATA_LOAD_TIMEOUT_MS),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
@@ -80,7 +80,7 @@ export class GerenciarTurmas implements OnInit {
 
     if (!nome) return;
 
-    this.classroomsService.cadastrarTurma(nome).subscribe({
+    this.classroomsService.create(nome).subscribe({
       next: () => {
         this.carregarTurmas();
 
@@ -118,7 +118,7 @@ export class GerenciarTurmas implements OnInit {
 
     if (!turma) return;
 
-    this.classroomsService.deletarTurma(turma.id).subscribe({
+    this.classroomsService.remove(turma.id).subscribe({
       next: () => {
         this.turmas.update((lista) => lista.filter((item) => item.id !== turma.id));
 

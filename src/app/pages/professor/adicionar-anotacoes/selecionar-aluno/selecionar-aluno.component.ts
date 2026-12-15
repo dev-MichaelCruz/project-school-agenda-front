@@ -10,7 +10,7 @@ import { CommonModule } from '@angular/common';
 import { Role, roleEnum } from '../../../../types/role';
 import { ListToolbar } from '../../../../components/list-toolbar/list-toolbar';
 import { matchesSearch } from '../../../../utils/search';
-import { Student } from '../../../../models/students.dto';
+import { SelectableAluno } from '../../../../models/selectable';
 
 @Component({
   selector: 'app-selecionar-aluno',
@@ -22,11 +22,11 @@ import { Student } from '../../../../models/students.dto';
 export class SelecionarAlunoComponent {
   roleEnum = roleEnum;
 
-  alunos = input<Student[]>([]);
+  alunos = input<SelectableAluno[]>([]);
   titulo = input('Adicionar anotação');
   role = input<Role | null>(null);
 
-  selecionar = output<Student>();
+  selecionar = output<SelectableAluno>();
   voltar = output<void>();
   atualizar = output<void>();
   busca = signal('');

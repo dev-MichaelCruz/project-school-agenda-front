@@ -57,7 +57,7 @@ export class DeletarFamilia implements OnInit {
 
     this.estadoDados.set('loading');
 
-    this.familyService.listarFamilias().pipe(
+    this.familyService.list().pipe(
       timeout(DATA_LOAD_TIMEOUT_MS),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
@@ -92,7 +92,7 @@ export class DeletarFamilia implements OnInit {
 
     const responsibleId = this.familiaSelecionada.responsibleId;
 
-    this.familyService.deletarFamilia(responsibleId).subscribe({
+    this.familyService.remove(responsibleId).subscribe({
       next: () => {
         this.familias = this.familias.filter((item) => item.responsibleId !== responsibleId);
 

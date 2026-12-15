@@ -1,7 +1,5 @@
-/* tslint:disable:no-unused-variable */
-import { async, ComponentFixture, TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
-import { DebugElement } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
 
 import { SelecionarTurmaComponent } from './selecionar-turma.component';
 
@@ -9,12 +7,12 @@ describe('SelecionarTurmaComponent', () => {
   let component: SelecionarTurmaComponent;
   let fixture: ComponentFixture<SelecionarTurmaComponent>;
 
-  beforeEach(async(() => {
-    TestBed.configureTestingModule({
-      declarations: [ SelecionarTurmaComponent ]
-    })
-    .compileComponents();
-  }));
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [SelecionarTurmaComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
+  });
 
   beforeEach(() => {
     fixture = TestBed.createComponent(SelecionarTurmaComponent);

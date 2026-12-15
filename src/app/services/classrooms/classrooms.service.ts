@@ -1,100 +1,52 @@
-import { Injectable } from '@angular/core';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
-
-import { map, Observable, catchError, throwError } from 'rxjs';
-
-import {
-  Classroom,
-  ClassroomDTO,
-  ClassroomsResponseDTO,
-  StudentsByClassroomResponseDTO,
-} from '../../models/classrooms.dto';
-
-import { Student, StudentDTO } from '../../models/students.dto';
-
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Observable, map, catchError } from 'rxjs';
 import { api_service } from '../base-url';
+import { Classroom, ClassroomDTO, ClassroomsResponseDTO } from '../../models/classrooms.dto';
 
-@Injectable({
-  providedIn: 'root',
-})
+@Injectable({ providedIn: 'root' })
 export class ClassroomsService {
-  private api = api_service;
+  private readonly http = inject(HttpClient);
+  private readonly baseUrl = api_service;
 
-  constructor(private http: HttpClient) {}
-
-  getMyClassrooms(): Observable<Classroom[]> {
-    return this.http.get<ClassroomsResponseDTO>(`${this.api}/classrooms/my/teacher`).pipe(
+  myClassrooms(): Observable<Classroom[]> {
+    return this.http.get<ClassroomsResponseDTO>(`${this.baseUrl}/classrooms/my/teacher`).pipe(
       map((res: ClassroomsResponseDTO) =>
-        res.classrooms.map((c: ClassroomDTO) => ({
-          id: c.id,
-          nome: c.name,
-        })),
+        res.classrooms.map((c: ClassroomDTO) => ({ id: c.id, nome: c.name })),
       ),
     );
   }
 
-  getAllClassrooms(): Observable<Classroom[]> {
-    return this.http.get<ClassroomDTO[]>(`${this.api}/director/classrooms`).pipe(
+  getAll(): Observable<Classroom[]> {
+    return this.http.get<ClassroomDTO[]>(`${this.baseUrl}/director/classrooms`).pipe(
       map((classrooms: ClassroomDTO[]) =>
-        classrooms.map((c: ClassroomDTO) => ({
-          id: c.id,
-          nome: c.name,
-        })),
+        classrooms.map((c: ClassroomDTO) => ({ id: c.id, nome: c.name })),
       ),
     );
   }
 
-  cadastrarTurma(nome: string): Observable<ClassroomDTO> {
-    const headers = new HttpHeaders({
-      'Content-Type': 'application/json',
-    });
-
-    return this.http
-      .post<ClassroomDTO>(
-        `${this.api}/director/classrooms`,
-        {
-          name: nome,
-        },
-        { headers },
-      )
-      .pipe(
-        catchError((error) => {
-          console.error('Erro ao cadastrar turma:', error);
-
-          return throwError(() => error);
-        }),
-      );
+  create(nome: string): Observable<ClassroomDTO> {
+    return this.http.post<ClassroomDTO>(`${this.baseUrl}/director/classrooms`, { name: nome });
   }
 
-  deletarTurma(classroomId: number): Observable<void> {
-    return this.http.delete<void>(`${this.api}/director/classrooms/${classroomId}`).pipe(
+  remove(classroomId: number): Observable<void> {
+    return this.http.delete<void>(`${this.baseUrl}/director/classrooms/${classroomId}`).pipe(
       catchError((error) => {
         console.error('Erro ao deletar turma:', error);
-
-        return throwError(() => error);
+        throw error;
       }),
     );
   }
 
-  getStudentsByClassroom(classroomId: number): Observable<Student[]> {
-    return this.http
-      .get<StudentsByClassroomResponseDTO>(`${this.api}/classrooms/${classroomId}/students`)
-      .pipe(
-        map((res) =>
-          res.students.map((dto) => ({
-            id: dto.id,
-            nome: dto.name,
-            sexo: dto.gender === 'MALE' ? 'M' : 'F',
-          })),
-        ),
-      );
+  getMyStudentsByClassroom(classroomId: number): Observable<Classroom[]> {
+    return this.http.get<ClassroomsResponseDTO>(`${this.baseUrl}/classrooms/${classroomId}`).pipe(
+      map((res) => res.classrooms.map((c: ClassroomDTO) => ({ id: c.id, nome: c.name }))),
+    );
   }
 
-  private mapToStudent(dto: StudentDTO): Student {
-    return {
-      id: dto.id,
-      nome: dto.name,
-      sexo: dto.gender === 'MALE' ? 'M' : 'F',
-    };
+  getStudentsByClassroom(classroomId: number): Observable<Classroom[]> {
+    return this.http.get<ClassroomsResponseDTO>(`${this.baseUrl}/classrooms/${classroomId}`).pipe(
+      map((res) => res.classrooms.map((c: ClassroomDTO) => ({ id: c.id, nome: c.name }))),
+    );
   }
 }

@@ -56,7 +56,7 @@ export class DeletarProfessor implements OnInit {
 
     this.estadoDados.set('loading');
 
-    this.professorService.listarProfessores().pipe(
+    this.professorService.list().pipe(
       timeout(DATA_LOAD_TIMEOUT_MS),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
@@ -89,7 +89,7 @@ export class DeletarProfessor implements OnInit {
 
     const nome = this.professorSelecionado.name;
 
-    this.professorService.deletarProfessor(this.professorSelecionado.teacherId).subscribe({
+    this.professorService.remove(this.professorSelecionado.teacherId).subscribe({
       next: () => {
         this.professores = this.professores.filter(
           (item) => item.teacherId !== this.professorSelecionado?.teacherId,

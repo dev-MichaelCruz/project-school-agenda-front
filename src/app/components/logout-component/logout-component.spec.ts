@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
 
 import { LogoutComponent } from './logout-component';
 
@@ -8,7 +9,8 @@ describe('LogoutComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [LogoutComponent]
+      imports: [LogoutComponent],
+      providers: [provideZonelessChangeDetection()]
     })
     .compileComponents();
 

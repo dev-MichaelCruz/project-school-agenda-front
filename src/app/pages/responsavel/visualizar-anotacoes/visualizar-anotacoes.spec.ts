@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
 
 import { VisualizarAnotacoes } from './visualizar-anotacoes';
 
@@ -8,7 +9,8 @@ describe('VisualizarAnotacoes', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [VisualizarAnotacoes]
+      imports: [VisualizarAnotacoes],
+      providers: [provideZonelessChangeDetection()]
     })
     .compileComponents();
 

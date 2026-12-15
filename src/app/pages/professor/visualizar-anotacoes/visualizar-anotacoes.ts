@@ -28,6 +28,7 @@ import { ClassroomsService } from '../../../services/classrooms/classrooms.servi
 import { Note } from '../../../models/notes.dto';
 import { Student } from '../../../models/students.dto';
 import { Classroom } from '../../../models/classrooms.dto';
+import { SelectableAluno } from '../../../models/selectable';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
 
@@ -61,10 +62,10 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
   etapa = signal<'turma' | 'aluno' | 'lista'>('turma');
 
   turmas = signal<Classroom[]>([]);
-  alunos = signal<Student[]>([]);
+  alunos = signal<SelectableAluno[]>([]);
 
   turmaSelecionada = signal<Classroom | null>(null);
-  alunoSelecionado = signal<Student | null>(null);
+  alunoSelecionado = signal<SelectableAluno | null>(null);
 
   anotacoes = signal<Note[]>([]);
   anotacoesPais = signal<Note[]>([]);
@@ -91,7 +92,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
   ngAfterViewInit(): void {
 
-    if (this.modalRef?.nativeElement) {
+    if (typeof bootstrap !== 'undefined' && this.modalRef?.nativeElement) {
       this.modalInstance = new bootstrap.Modal(
         this.modalRef.nativeElement
       );
@@ -125,7 +126,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
         this.etapa.set('aluno');
 
         this.studentsService
-          .getMyStudentsAsResponsible()
+          .myStudentsAsResponsible()
           .subscribe({
 
             next: (res) => this.alunos.set(res),
@@ -140,7 +141,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
       if (role === roleEnum.TEACHER) {
 
         this.classroomsService
-          .getMyClassrooms()
+          .myClassrooms()
           .subscribe({
 
             next: (res) => this.turmas.set(res),
@@ -166,7 +167,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
       this.atualizacao();
 
       this.notesService
-        .getNotesByStudent(aluno.id)
+        .list(aluno.id)
         .subscribe({
 
           next: (notas) => {
@@ -259,14 +260,14 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
       });
   }
 
-  selecionarAluno(aluno: Student): void {
+  selecionarAluno(aluno: SelectableAluno): void {
     this.busca.set('');
     this.selecionadaId.set(null);
     this.alunoSelecionado.set(aluno);
   }
 
   atualizarTurmas(): void {
-    this.classroomsService.getMyClassrooms().subscribe({
+    this.classroomsService.myClassrooms().subscribe({
       next: (turmas) => this.turmas.set(turmas),
       error: () => this.abrirModal('Erro', 'Não foi possível atualizar as turmas.'),
     });
@@ -275,7 +276,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
   atualizarAlunos(): void {
     const turma = this.turmaSelecionada();
     const request = this.role() === roleEnum.RESPONSIBLE
-      ? this.studentsService.getMyStudentsAsResponsible()
+      ? this.studentsService.myStudentsAsResponsible()
       : turma ? this.classroomsService.getStudentsByClassroom(turma.id) : null;
 
     request?.subscribe({
@@ -340,7 +341,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
     if (!nota) return;
 
     this.notesService
-      .updateNoteStatus(nota.raw, 'RESOLVED')
+      .setStatus(nota.raw, 'RESOLVED')
       .subscribe({
 
         next: () => {

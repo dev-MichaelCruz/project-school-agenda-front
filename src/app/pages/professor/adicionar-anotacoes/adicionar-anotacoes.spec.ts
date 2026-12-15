@@ -1,4 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 
 import { AdicionarAnotacoes } from './adicionar-anotacoes';
 
@@ -8,7 +11,8 @@ describe('AdicionarAnotacoes', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [AdicionarAnotacoes]
+      imports: [AdicionarAnotacoes],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()]
     })
     .compileComponents();
 

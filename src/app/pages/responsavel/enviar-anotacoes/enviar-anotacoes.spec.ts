@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
 
 import { EnviarAnotacoes } from './enviar-anotacoes';
 
@@ -8,7 +9,8 @@ describe('EnviarAnotacoes', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [EnviarAnotacoes]
+      imports: [EnviarAnotacoes],
+      providers: [provideZonelessChangeDetection()]
     })
     .compileComponents();
 

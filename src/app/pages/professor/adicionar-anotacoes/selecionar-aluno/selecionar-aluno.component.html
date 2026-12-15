@@ -21,18 +21,18 @@
       <span class="student-name">{{ aluno.nome }}</span>
 
       <div class="image-container-rounded">
-        @if (aluno.sexo === 'M') {
+        @if ('sexo' in aluno && aluno.sexo === 'F') {
+          <img
+            src="images/student-girl.png"
+            width="60"
+            alt=""
+          />
+        } @else {
           <img
             src="images/student-boy.png"
             width="60"
             alt=""
             class="boy-image"
-          />
-        } @else {
-          <img
-            src="images/student-girl.png"
-            width="60"
-            alt=""
           />
         }
       </div>

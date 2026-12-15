@@ -7,6 +7,7 @@
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
+    "test:auth": "ng test --watch=false --browsers=ChromeHeadless --include=src/app/services/auth-service.spec.ts --ts-config=tsconfig.auth.spec.json",
     "test:a11y": "ng test --watch=false --browsers=ChromeHeadless --include=src/app/directives/accessibility.spec.ts --include=src/app/pages/diretor/data-loading.spec.ts --ts-config=tsconfig.accessibility.spec.json"
   },
   "prettier": {

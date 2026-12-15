@@ -140,19 +140,19 @@ function testLoading<T extends { estadoDados: WritableSignal<DataLoadState> }>(
 }
 
 testLoading(
-  'Deletar família', DeletarFamilia, FamilyService, 'listarFamilias',
+  'Deletar família', DeletarFamilia, FamilyService, 'list',
   (page) => page.carregarFamilias(),
   { responsibleId: 1, name: 'Família de teste' }, 'Família de teste',
 );
 
 testLoading(
-  'Deletar professor', DeletarProfessor, TeachersService, 'listarProfessores',
+  'Deletar professor', DeletarProfessor, TeachersService, 'list',
   (page) => page.carregarProfessores(),
   { teacherId: 1, name: 'Professor de teste' }, 'Professor de teste',
 );
 
 testLoading(
-  'Gerenciar turmas', GerenciarTurmas, ClassroomsService, 'getAllClassrooms',
+  'Gerenciar turmas', GerenciarTurmas, ClassroomsService, 'getAll',
   (page) => page.carregarTurmas(),
   { id: 1, nome: 'Turma de teste' }, 'Turma de teste',
 );

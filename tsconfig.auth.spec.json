@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.spec.json",
+  "compilerOptions": {
+    "outDir": "./out-tsc/auth-spec"
+  },
+  "include": [
+    "src/app/services/auth-service.spec.ts"
+  ]
+}

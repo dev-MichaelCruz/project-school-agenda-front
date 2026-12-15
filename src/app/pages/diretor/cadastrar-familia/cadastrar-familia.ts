@@ -56,7 +56,7 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
   });
 
   ngOnInit(): void {
-    this.classroomsService.getAllClassrooms().subscribe({
+    this.classroomsService.getAll().subscribe({
       next: (res) => {
         this.turmas = res;
       },
@@ -70,7 +70,7 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
   }
 
   ngAfterViewInit(): void {
-    if (this.modalElement?.nativeElement) {
+    if (typeof bootstrap !== 'undefined' && this.modalElement?.nativeElement) {
       this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
     }
   }
@@ -144,7 +144,7 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
       })),
     };
 
-    this.familyService.cadastrarFamilia(familiaDTO).subscribe({
+    this.familyService.create(familiaDTO).subscribe({
       next: (response) => {
         this.abrirModal('Sucesso', `Família ${response.name} cadastrada com sucesso!`);
 
