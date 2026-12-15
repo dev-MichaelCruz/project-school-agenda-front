@@ -104,7 +104,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
     this.alunoSelecionado.set(null);
     this.alunos.set([]);
 
-    this.classroomsService.getStudentsByClassroom(turma.id).subscribe({
+    this.classroomsService.getClassroomsByStudent(turma.id).subscribe({
       next: (alunos) => {
         this.alunos.set(alunos);
         this.etapa.set('aluno');
@@ -128,7 +128,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
     const turma = this.turmaSelecionada();
     const request = this.role() === roleEnum.RESPONSIBLE
       ? this.studentsService.myStudentsAsResponsible()
-      : turma ? this.classroomsService.getStudentsByClassroom(turma.id) : null;
+      : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
 
     request?.subscribe({
       next: (alunos) => this.alunos.set(alunos),

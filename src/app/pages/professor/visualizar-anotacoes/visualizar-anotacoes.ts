@@ -239,7 +239,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
     this.turmaSelecionada.set(turma);
 
     this.classroomsService
-      .getStudentsByClassroom(turma.id)
+      .getClassroomsByStudent(turma.id)
       .subscribe({
 
         next: (res) => {
@@ -277,7 +277,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
     const turma = this.turmaSelecionada();
     const request = this.role() === roleEnum.RESPONSIBLE
       ? this.studentsService.myStudentsAsResponsible()
-      : turma ? this.classroomsService.getStudentsByClassroom(turma.id) : null;
+      : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
 
     request?.subscribe({
       next: (alunos) => this.alunos.set(alunos),
