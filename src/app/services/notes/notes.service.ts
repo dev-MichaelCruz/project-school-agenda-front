@@ -12,12 +12,14 @@ export class NotesService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = api_service;
 
+  /** Anotações de um aluno. */
   list(studentId: number): Observable<Note[]> {
     return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
-      map((list: NoteDTO[]) => list.map((item) => this.toUI(item))),
+      map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
     );
   }
 
+  /** Cria uma anotação para um aluno (com imagem opcional). */
   create(
     studentId: number,
     texto: string,
@@ -38,6 +40,7 @@ export class NotesService {
     return this.http.post<void>(`${this.baseUrl}/notes`, formData);
   }
 
+  /** Atualiza o status de uma anotação (aberta/resolvida). */
   setStatus(note: NoteDTO, status: 'OPEN' | 'RESOLVED'): Observable<void> {
     return this.http.patch<void>(`${this.baseUrl}/notes/${note.id}`, {
       title: note.title,
@@ -48,7 +51,8 @@ export class NotesService {
     });
   }
 
-  private toUI(dto: NoteDTO): Note {
+  /** Ponto único de conversão DTO → model do app. */
+  private toNote(dto: NoteDTO): Note {
     return {
       id: dto.id,
       data: new Date(dto.createdAt).toLocaleDateString('pt-BR'),

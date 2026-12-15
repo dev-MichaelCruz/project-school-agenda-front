@@ -80,7 +80,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
       if (role === roleEnum.RESPONSIBLE) {
         this.etapa.set('aluno');
 
-        this.studentsService.myStudentsAsResponsible().subscribe({
+        this.studentsService.myStudents().subscribe({
           next: (res) => this.alunos.set(res),
           error: () => this.alunos.set([]),
         });
@@ -127,7 +127,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
   atualizarAlunos(): void {
     const turma = this.turmaSelecionada();
     const request = this.role() === roleEnum.RESPONSIBLE
-      ? this.studentsService.myStudentsAsResponsible()
+      ? this.studentsService.myStudents()
       : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
 
     request?.subscribe({

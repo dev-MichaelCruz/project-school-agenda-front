@@ -126,7 +126,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
         this.etapa.set('aluno');
 
         this.studentsService
-          .myStudentsAsResponsible()
+          .myStudents()
           .subscribe({
 
             next: (res) => this.alunos.set(res),
@@ -276,7 +276,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
   atualizarAlunos(): void {
     const turma = this.turmaSelecionada();
     const request = this.role() === roleEnum.RESPONSIBLE
-      ? this.studentsService.myStudentsAsResponsible()
+      ? this.studentsService.myStudents()
       : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
 
     request?.subscribe({

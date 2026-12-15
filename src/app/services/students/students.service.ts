@@ -9,13 +9,15 @@ export class StudentsService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = api_service;
 
-  myStudentsAsResponsible(): Observable<Student[]> {
+  /** Alunos vinculados ao responsável logado. */
+  myStudents(): Observable<Student[]> {
     return this.http.get<StudentDTO[]>(`${this.baseUrl}/students/my/responsible`).pipe(
-      map((dtos) => dtos.map(dto => this.toUI(dto))),
+      map((dtos) => dtos.map((dto) => this.toStudent(dto))),
     );
   }
 
-  private toUI(dto: StudentDTO): Student {
+  /** Ponto único de conversão DTO → model do app. */
+  private toStudent(dto: StudentDTO): Student {
     return { id: dto.id, nome: dto.name, sexo: dto.gender === 'MALE' ? 'M' : 'F' };
   }
 }
