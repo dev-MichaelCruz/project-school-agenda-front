@@ -59,7 +59,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
   turmas = this.classroomsService.classrooms;
 
   /** Alunos vem do StudentsService quando responsável, ou do fluxo de seleção quando professor. */
-  alunos = this.studentsService.alunos;
+  alunos = this.studentsService.students;
 
   modalMensagem = signal('');
 

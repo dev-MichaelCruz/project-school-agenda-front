@@ -9,22 +9,22 @@ export class StudentsService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = api_service;
 
-  /** Estado compartilhado em signals: o cache é sincronizado entre consumidores. */
-  private readonly _alunos = signal<ReadonlyArray<Student>>([]);
+  /** Shared state via signals: the cache is synchronized between consumers. */
+  private readonly _students = signal<ReadonlyArray<Student>>([]);
 
-  readonly alunos = this._alunos.asReadonly();
+  readonly students = this._students.asReadonly();
 
-  /** Alunos vinculados ao responsável logado. */
+  /** Students linked to the logged-in responsible party. */
   myStudents(): Observable<Student[]> {
     return this.http.get<StudentDTO[]>(`${this.baseUrl}/students/my/responsible`).pipe(
       map((dtos) => dtos.map((dto) => this.toStudent(dto))),
-      tap((alunos) => this.setAlunos(alunos)),
+      tap((students) => this.setStudents(students)),
     );
   }
 
-  /** Substitui o conteúdo do signal alunos. */
-  private setAlunos(alunos: ReadonlyArray<Student>): void {
-    this._alunos.set(alunos);
+  /** Replaces the content of the students signal. */
+  private setStudents(students: ReadonlyArray<Student>): void {
+    this._students.set(students);
   }
 
   /** Ponto único de conversão DTO → model do app. */

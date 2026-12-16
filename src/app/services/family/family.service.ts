@@ -9,38 +9,38 @@ export class FamilyService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = api_service;
 
-  /** Estado compartilhado em signals: o cache é sincronizado entre consumidores. */
-  private readonly _familias = signal<ReadonlyArray<FamilyResponseDTO>>([]);
-  private readonly _familiasCarregadas = signal(false);
+  /** Shared state via signals: the cache is synchronized between consumers. */
+  private readonly _families = signal<ReadonlyArray<FamilyResponseDTO>>([]);
+  private readonly _familiesLoaded = signal(false);
 
-  readonly familias = this._familias.asReadonly();
-  readonly familiasCarregadas = this._familiasCarregadas.asReadonly();
+  readonly families = this._families.asReadonly();
+  readonly familiesLoaded = this._familiesLoaded.asReadonly();
 
-  /** Cadastra uma nova família (responsável + filhos). */
+  /** Registers a new family (responsible party + children). */
   create(familia: FamilyDTO): Observable<FamilyResponseDTO> {
     return this.http.post<FamilyResponseDTO>(`${this.baseUrl}/director/families`, familia);
   }
 
-  /** Lista todas as famílias (visão do diretor). */
+  /** Lists all families (director view). */
   list(): Observable<FamilyResponseDTO[]> {
     return this.http.get<FamilyResponseDTO[]>(`${this.baseUrl}/director/families`).pipe(
-      tap((familias) => this.setFamilias(familias ?? [])),
+      tap((families) => this.setFamilies(families ?? [])),
     );
   }
 
-  /** Remove uma família pelo id do responsável. */
+  /** Removes a family by the responsible party id. */
   remove(responsibleId: number): Observable<void> {
     return this.http.delete<void>(`${this.baseUrl}/director/families/${responsibleId}`).pipe(
       tap(() =>
-        this._familias.update((lista) =>
+        this._families.update((lista) =>
           lista.filter((familia) => familia.responsibleId !== responsibleId),
         ),
       ),
     );
   }
 
-  private setFamilias(familias: ReadonlyArray<FamilyResponseDTO>): void {
-    this._familias.set(familias);
-    this._familiasCarregadas.set(true);
+  private setFamilies(families: ReadonlyArray<FamilyResponseDTO>): void {
+    this._families.set(families);
+    this._familiesLoaded.set(true);
   }
 }

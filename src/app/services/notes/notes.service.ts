@@ -12,16 +12,16 @@ export class NotesService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = api_service;
 
-  /** Estado compartilhado em signals: o cache é sincronizado entre consumidores. */
-  private readonly _anotacoes = signal<ReadonlyArray<Note>>([]);
+  /** Shared state via signals: the cache is synchronized between consumers. */
+  private readonly _notes = signal<ReadonlyArray<Note>>([]);
 
-  readonly anotacoes = this._anotacoes.asReadonly();
+  readonly notes = this._notes.asReadonly();
 
-  /** Anotações de um aluno. */
+  /** Notes of a student. */
   list(studentId: number): Observable<Note[]> {
     return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
       map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
-      tap((notas) => this._anotacoes.set(notas)),
+      tap((notes) => this._notes.set(notes)),
     );
   }
 

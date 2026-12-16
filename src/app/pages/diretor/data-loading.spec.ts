@@ -161,14 +161,14 @@ testLoading(
   'Deletar família', DeletarFamilia, FamilyService, 'list',
   (page) => page.carregarFamilias(),
   { responsibleId: 1, name: 'Família de teste' }, 'Família de teste',
-  { familias: signal<object[]>([]) },
+  { families: signal<object[]>([]), familiesLoaded: signal(false) },
 );
 
 testLoading(
   'Deletar professor', DeletarProfessor, TeachersService, 'list',
   (page) => page.carregarProfessores(),
   { teacherId: 1, name: 'Professor de teste' }, 'Professor de teste',
-  { professores: signal<object[]>([]) },
+  { teachers: signal<object[]>([]), teachersLoaded: signal(false) },
 );
 
 testLoading(

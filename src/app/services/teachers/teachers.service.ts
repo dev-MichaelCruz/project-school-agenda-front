@@ -9,34 +9,34 @@ export class TeachersService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = api_service;
 
-  /** Estado compartilhado em signals: o cache é sincronizado entre consumidores. */
-  private readonly _professores = signal<ReadonlyArray<TeacherResponseDTO>>([]);
-  private readonly _professoresCarregadas = signal(false);
+  /** Shared state via signals: the cache is synchronized between consumers. */
+  private readonly _teachers = signal<ReadonlyArray<TeacherResponseDTO>>([]);
+  private readonly _teachersLoaded = signal(false);
 
-  readonly professores = this._professores.asReadonly();
-  readonly professoresCarregadas = this._professoresCarregadas.asReadonly();
+  readonly teachers = this._teachers.asReadonly();
+  readonly teachersLoaded = this._teachersLoaded.asReadonly();
 
-  /** Lista todos os professores (visão do diretor). */
+  /** Lists all teachers (director view). */
   list(): Observable<TeacherResponseDTO[]> {
     return this.http.get<TeacherResponseDTO[]>(`${this.baseUrl}/director/teachers`).pipe(
-      tap((professores) => this.setProfessores(professores ?? [])),
+      tap((teachers) => this.setTeachers(teachers ?? [])),
     );
   }
 
-  /** Cadastra um novo professor. */
+  /** Registers a new teacher. */
   create(professor: TeacherDTO): Observable<TeacherResponseDTO> {
     return this.http.post<TeacherResponseDTO>(`${this.baseUrl}/director/teachers`, professor);
   }
 
-  /** Remove um professor pelo id. */
+  /** Removes a teacher by id. */
   remove(teacherId: number): Observable<void> {
     return this.http.delete<void>(`${this.baseUrl}/director/teachers/${teacherId}`).pipe(
-      tap(() => this._professores.update((lista) => lista.filter((p) => p.teacherId !== teacherId))),
+      tap(() => this._teachers.update((lista) => lista.filter((p) => p.teacherId !== teacherId))),
     );
   }
 
-  private setProfessores(professores: ReadonlyArray<TeacherResponseDTO>): void {
-    this._professores.set(professores);
-    this._professoresCarregadas.set(true);
+  private setTeachers(teachers: ReadonlyArray<TeacherResponseDTO>): void {
+    this._teachers.set(teachers);
+    this._teachersLoaded.set(true);
   }
 }

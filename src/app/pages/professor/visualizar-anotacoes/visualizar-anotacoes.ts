@@ -63,7 +63,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
   /** Fonte única da verdade: os signals dos services. */
   turmas = this.classroomsService.classrooms;
-  alunos = this.studentsService.alunos;
+  alunos = this.studentsService.students;
 
   turmaSelecionada = signal<Classroom | null>(null);
   alunoSelecionado = signal<SelectableAluno | null>(null);

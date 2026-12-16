@@ -30,7 +30,7 @@ export class DeletarFamilia implements OnInit {
   estadoDados = signal<DataLoadState>('idle');
 
   /** Fonte única da verdade: o signal exposto pelo service. */
-  familias = this.familyService.familias;
+  familias = this.familyService.families;
   busca = '';
 
   get familiasFiltradas(): FamilyResponseDTO[] {

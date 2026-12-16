@@ -29,7 +29,7 @@ export class DeletarProfessor implements OnInit {
   estadoDados = signal<DataLoadState>('idle');
 
   /** Fonte única da verdade: o signal exposto pelo service. */
-  professores = this.professorService.professores;
+  professores = this.professorService.teachers;
   busca = '';
 
   get professoresFiltrados(): TeacherResponseDTO[] {
