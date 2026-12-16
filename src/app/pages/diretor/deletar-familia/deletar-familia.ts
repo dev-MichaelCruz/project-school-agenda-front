@@ -29,11 +29,12 @@ export class DeletarFamilia implements OnInit {
 
   estadoDados = signal<DataLoadState>('idle');
 
-  familias: FamilyResponseDTO[] = [];
+  /** Fonte única da verdade: o signal exposto pelo service. */
+  familias = this.familyService.familias;
   busca = '';
 
   get familiasFiltradas(): FamilyResponseDTO[] {
-    return this.familias.filter((familia) => matchesSearch(familia.name, this.busca));
+    return this.familias().filter((familia) => matchesSearch(familia.name, this.busca));
   }
 
   familiaSelecionada: FamilyResponseDTO | null = null;
@@ -61,8 +62,8 @@ export class DeletarFamilia implements OnInit {
       timeout(DATA_LOAD_TIMEOUT_MS),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      next: (res) => {
-        this.familias = res ?? [];
+      next: () => {
+        // O signal do service já foi atualizado pelo tap; aqui só o estado da tela.
         this.estadoDados.set('loaded');
       },
 
@@ -94,7 +95,7 @@ export class DeletarFamilia implements OnInit {
 
     this.familyService.remove(responsibleId).subscribe({
       next: () => {
-        this.familias = this.familias.filter((item) => item.responsibleId !== responsibleId);
+        // O signal do service já sincroniza a lista localmente via tap.
 
         const modalElement = document.getElementById('modalDeleteFamilia');
 

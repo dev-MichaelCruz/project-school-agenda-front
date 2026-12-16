@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { Note, NoteDTO } from '../../models/notes.dto';
-import { Observable, map } from 'rxjs';
+import { Observable, map, tap } from 'rxjs';
 import { api_service } from '../base-url';
 
 const NOTE_DEFAULT_TITLE = 'Anotação';
@@ -12,10 +12,16 @@ export class NotesService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = api_service;
 
+  /** Estado compartilhado em signals: o cache é sincronizado entre consumidores. */
+  private readonly _anotacoes = signal<ReadonlyArray<Note>>([]);
+
+  readonly anotacoes = this._anotacoes.asReadonly();
+
   /** Anotações de um aluno. */
   list(studentId: number): Observable<Note[]> {
     return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
       map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
+      tap((notas) => this._anotacoes.set(notas)),
     );
   }
 

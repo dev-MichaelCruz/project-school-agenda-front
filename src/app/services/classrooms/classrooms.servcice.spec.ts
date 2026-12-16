@@ -79,6 +79,37 @@ describe('ClassroomsService', () => {
     });
   });
 
+  describe('signals de estado', () => {
+    it('alimenta o signal turmasCarregadas após carregar as turmas', () => {
+      expect(service.turmasCarregadas()).toBeFalse();
+
+      service.getAll().subscribe();
+      httpMock
+        .expectOne(`${api_service}/director/classrooms`)
+        .flush([{ id: 1, name: 'Turma A' }]);
+
+      expect(service.turmasCarregadas()).toBeTrue();
+      expect(service.turmas()).toEqual([{ id: 1, nome: 'Turma A' }]);
+    });
+
+    it('remove a turma do signal turmas após exclusão', () => {
+      service.getAll().subscribe();
+      httpMock
+        .expectOne(`${api_service}/director/classrooms`)
+        .flush([
+          { id: 1, name: 'Turma A' },
+          { id: 2, name: 'Turma B' },
+        ]);
+
+      expect(service.turmas().length).toBe(2);
+
+      service.remove(1).subscribe();
+      httpMock.expectOne(`${api_service}/director/classrooms/1`).flush(null);
+
+      expect(service.turmas()).toEqual([{ id: 2, nome: 'Turma B' }]);
+    });
+  });
+
   describe('create', () => {
     it('envia o nome no corpo com a chave da API', () => {
       service.create('Turma Nova').subscribe();

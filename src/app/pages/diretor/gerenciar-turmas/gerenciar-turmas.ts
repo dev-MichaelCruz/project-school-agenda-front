@@ -32,7 +32,8 @@ export class GerenciarTurmas implements OnInit {
 
   estadoDados = signal<DataLoadState>('idle');
 
-  turmas = signal<Classroom[]>([]);
+  /** Fonte única da verdade: o signal exposto pelo service. */
+  turmas = this.classroomsService.turmas;
 
   submitted = signal(false);
 
@@ -57,8 +58,8 @@ export class GerenciarTurmas implements OnInit {
       timeout(DATA_LOAD_TIMEOUT_MS),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      next: (res) => {
-        this.turmas.set(res);
+      next: () => {
+        // O signal do service já foi atualizado pelo tap; aqui só o estado da tela.
         this.estadoDados.set('loaded');
       },
 
@@ -120,7 +121,7 @@ export class GerenciarTurmas implements OnInit {
 
     this.classroomsService.remove(turma.id).subscribe({
       next: () => {
-        this.turmas.update((lista) => lista.filter((item) => item.id !== turma.id));
+        // O signal do service já sincroniza a lista localmente via tap.
 
         this.fecharModalExcluir();
 

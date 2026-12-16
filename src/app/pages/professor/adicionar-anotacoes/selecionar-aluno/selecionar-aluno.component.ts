@@ -22,7 +22,7 @@ import { SelectableAluno } from '../../../../models/selectable';
 export class SelecionarAlunoComponent {
   roleEnum = roleEnum;
 
-  alunos = input<SelectableAluno[]>([]);
+  alunos = input<readonly SelectableAluno[]>([]);
   titulo = input('Adicionar anotação');
   role = input<Role | null>(null);
 

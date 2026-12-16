@@ -1,6 +1,6 @@
-import { Type, WritableSignal, provideZonelessChangeDetection } from '@angular/core';
+import { Type, WritableSignal, provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
+import { Observable, Subject } from 'rxjs';
 import { FamilyService } from '../../services/family/family.service';
 import { TeachersService } from '../../services/teachers/teachers.service';
 import { ClassroomsService } from '../../services/classrooms/classrooms.service';
@@ -16,8 +16,7 @@ function testLoading<T extends { estadoDados: WritableSignal<DataLoadState> }>(
   method: string,
   reload: (instance: T) => void,
   row: object,
-  rowText: string,
-): void {
+  rowText: string,  extraServiceProps: Record<string, unknown> = {},): void {
   describe(`${name}: carregamento da lista`, () => {
     let fixture: ComponentFixture<T>;
     let requests: Subject<object[]>[];
@@ -26,17 +25,36 @@ function testLoading<T extends { estadoDados: WritableSignal<DataLoadState> }>(
 
     beforeEach(async () => {
       requests = [];
+      const rowsSignal = signal<object[]>([]);
+
+      // Sincroniza o signal usado pela página com o signal de nome correto.
+      const signalKey = Object.keys(extraServiceProps)[0];
+      if (signalKey) {
+        extraServiceProps[signalKey] = rowsSignal;
+      }
+
       list = jasmine.createSpy(method).and.callFake(() => {
         const request = new Subject<object[]>();
         requests.push(request);
-        return request.asObservable();
+        // Espelha o comportamento real do service: alimentar o signal
+        // de estado E expor o stream Observable.
+        return new Observable<object[]>((observer) =>
+          request.subscribe({
+            next: (rows) => {
+              rowsSignal.set(rows);
+              observer.next(rows);
+            },
+            error: (err) => observer.error(err),
+            complete: () => observer.complete(),
+          }),
+        );
       });
 
       await TestBed.configureTestingModule({
         imports: [component],
         providers: [
           provideZonelessChangeDetection(),
-          { provide: service, useValue: { [method]: list } },
+          { provide: service, useValue: { [method]: list, ...extraServiceProps } },
         ],
       }).compileComponents();
 
@@ -143,16 +161,19 @@ testLoading(
   'Deletar família', DeletarFamilia, FamilyService, 'list',
   (page) => page.carregarFamilias(),
   { responsibleId: 1, name: 'Família de teste' }, 'Família de teste',
+  { familias: signal<object[]>([]) },
 );
 
 testLoading(
   'Deletar professor', DeletarProfessor, TeachersService, 'list',
   (page) => page.carregarProfessores(),
   { teacherId: 1, name: 'Professor de teste' }, 'Professor de teste',
+  { professores: signal<object[]>([]) },
 );
 
 testLoading(
   'Gerenciar turmas', GerenciarTurmas, ClassroomsService, 'getAll',
   (page) => page.carregarTurmas(),
   { id: 1, nome: 'Turma de teste' }, 'Turma de teste',
+  { turmas: signal<object[]>([]) },
 );

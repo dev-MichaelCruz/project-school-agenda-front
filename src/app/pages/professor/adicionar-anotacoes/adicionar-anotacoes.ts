@@ -55,8 +55,11 @@ export class AdicionarAnotacoes implements AfterViewInit {
   turmaSelecionada = signal<Classroom | null>(null);
   alunoSelecionado = signal<SelectableAluno | null>(null);
 
-  turmas = signal<Classroom[]>([]);
-  alunos = signal<SelectableAluno[]>([]);
+  /** Fonte única da verdade: o signal do service para turmas. */
+  turmas = this.classroomsService.turmas;
+
+  /** Alunos vem do StudentsService quando responsável, ou do fluxo de seleção quando professor. */
+  alunos = this.studentsService.alunos;
 
   modalMensagem = signal('');
 
@@ -81,18 +84,15 @@ export class AdicionarAnotacoes implements AfterViewInit {
         this.etapa.set('aluno');
 
         this.studentsService.myStudents().subscribe({
-          next: (res) => this.alunos.set(res),
-          error: () => this.alunos.set([]),
+          error: () => {},
         });
       }
 
       // TEACHER → BUSCAR TURMAS
       if (role === roleEnum.TEACHER) {
         this.classroomsService.myClassrooms().subscribe({
-          next: (res) => this.turmas.set(res),
           error: (err) => {
             console.error(err);
-            this.turmas.set([]);
           },
         });
       }
@@ -102,11 +102,10 @@ export class AdicionarAnotacoes implements AfterViewInit {
   selecionarTurma(turma: Classroom): void {
     this.turmaSelecionada.set(turma);
     this.alunoSelecionado.set(null);
-    this.alunos.set([]);
 
     this.classroomsService.getClassroomsByStudent(turma.id).subscribe({
-      next: (alunos) => {
-        this.alunos.set(alunos);
+      next: () => {
+        // O signal do service (alunos) já foi atualizado; aqui só navega.
         this.etapa.set('aluno');
         focusMainHeading();
       },
@@ -119,7 +118,6 @@ export class AdicionarAnotacoes implements AfterViewInit {
 
   atualizarTurmas(): void {
     this.classroomsService.myClassrooms().subscribe({
-      next: (turmas) => this.turmas.set(turmas),
       error: () => this.abrirModal('Não foi possível atualizar as turmas.'),
     });
   }
@@ -131,7 +129,6 @@ export class AdicionarAnotacoes implements AfterViewInit {
       : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
 
     request?.subscribe({
-      next: (alunos) => this.alunos.set(alunos),
       error: () => this.abrirModal('Não foi possível atualizar os alunos.'),
     });
   }

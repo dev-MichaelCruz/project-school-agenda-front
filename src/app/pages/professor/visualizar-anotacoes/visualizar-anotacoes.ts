@@ -61,8 +61,9 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
   etapa = signal<'turma' | 'aluno' | 'lista'>('turma');
 
-  turmas = signal<Classroom[]>([]);
-  alunos = signal<SelectableAluno[]>([]);
+  /** Fonte única da verdade: os signals dos services. */
+  turmas = this.classroomsService.turmas;
+  alunos = this.studentsService.alunos;
 
   turmaSelecionada = signal<Classroom | null>(null);
   alunoSelecionado = signal<SelectableAluno | null>(null);
@@ -128,11 +129,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
         this.studentsService
           .myStudents()
           .subscribe({
-
-            next: (res) => this.alunos.set(res),
-
-            error: () => this.alunos.set([]),
-
+            error: () => {},
           });
       }
 
@@ -143,16 +140,9 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
         this.classroomsService
           .myClassrooms()
           .subscribe({
-
-            next: (res) => this.turmas.set(res),
-
             error: (err) => {
-
               console.error(err);
-
-              this.turmas.set([]);
             },
-
           });
       }
     });
@@ -242,19 +232,14 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
       .getClassroomsByStudent(turma.id)
       .subscribe({
 
-        next: (res) => {
-
-          this.alunos.set(res);
-
+        next: () => {
+          // O signal do service (alunos) já foi atualizado; aqui só navega.
           this.etapa.set('aluno');
           focusMainHeading();
         },
 
         error: (err) => {
-
           console.error(err);
-
-          this.alunos.set([]);
         },
 
       });
@@ -268,7 +253,6 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
   atualizarTurmas(): void {
     this.classroomsService.myClassrooms().subscribe({
-      next: (turmas) => this.turmas.set(turmas),
       error: () => this.abrirModal('Erro', 'Não foi possível atualizar as turmas.'),
     });
   }
@@ -280,7 +264,6 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
       : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
 
     request?.subscribe({
-      next: (alunos) => this.alunos.set(alunos),
       error: () => this.abrirModal('Erro', 'Não foi possível atualizar os alunos.'),
     });
   }

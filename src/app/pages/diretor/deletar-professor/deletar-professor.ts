@@ -28,11 +28,12 @@ export class DeletarProfessor implements OnInit {
 
   estadoDados = signal<DataLoadState>('idle');
 
-  professores: TeacherResponseDTO[] = [];
+  /** Fonte única da verdade: o signal exposto pelo service. */
+  professores = this.professorService.professores;
   busca = '';
 
   get professoresFiltrados(): TeacherResponseDTO[] {
-    return this.professores.filter((professor) => matchesSearch(professor.name, this.busca));
+    return this.professores().filter((professor) => matchesSearch(professor.name, this.busca));
   }
 
   professorSelecionado: TeacherResponseDTO | null = null;
@@ -60,8 +61,8 @@ export class DeletarProfessor implements OnInit {
       timeout(DATA_LOAD_TIMEOUT_MS),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      next: (res) => {
-        this.professores = res ?? [];
+      next: () => {
+        // O signal do service já foi atualizado pelo tap; aqui só o estado da tela.
         this.estadoDados.set('loaded');
       },
 
@@ -91,9 +92,7 @@ export class DeletarProfessor implements OnInit {
 
     this.professorService.remove(this.professorSelecionado.teacherId).subscribe({
       next: () => {
-        this.professores = this.professores.filter(
-          (item) => item.teacherId !== this.professorSelecionado?.teacherId,
-        );
+        // O signal do service já sincroniza a lista localmente via tap.
 
         const modalElement = document.getElementById('modalDeleteProfessor');
 

@@ -21,7 +21,7 @@ import { matchesSearch } from '../../../../utils/search';
 })
 export class SelecionarTurmaComponent {
 
-  turmas = input<Classroom[]>([]);
+  turmas = input<readonly Classroom[]>([]);
 
   selecionar = output<Classroom>();
   atualizar = output<void>();
