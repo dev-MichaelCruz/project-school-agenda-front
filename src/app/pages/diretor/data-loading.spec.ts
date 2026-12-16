@@ -175,5 +175,5 @@ testLoading(
   'Gerenciar turmas', GerenciarTurmas, ClassroomsService, 'getAll',
   (page) => page.carregarTurmas(),
   { id: 1, nome: 'Turma de teste' }, 'Turma de teste',
-  { turmas: signal<object[]>([]) },
+  { classrooms: signal<object[]>([]), classroomsLoaded: signal(false) },
 );

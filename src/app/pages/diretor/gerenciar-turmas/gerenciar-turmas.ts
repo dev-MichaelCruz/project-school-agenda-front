@@ -33,7 +33,7 @@ export class GerenciarTurmas implements OnInit {
   estadoDados = signal<DataLoadState>('idle');
 
   /** Fonte única da verdade: o signal exposto pelo service. */
-  turmas = this.classroomsService.turmas;
+  turmas = this.classroomsService.classrooms;
 
   submitted = signal(false);
 

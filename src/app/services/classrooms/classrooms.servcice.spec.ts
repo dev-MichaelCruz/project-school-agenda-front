@@ -10,6 +10,7 @@ import {
 import { ClassroomsService } from './classrooms.service';
 import { api_service } from '../base-url';
 import { ClassroomDTO } from '../../models/classrooms.dto';
+import { StudentDTO } from '../../models/students.dto';
 
 describe('ClassroomsService', () => {
   let service: ClassroomsService;
@@ -79,20 +80,41 @@ describe('ClassroomsService', () => {
     });
   });
 
+  describe('getStudentsByClassroom', () => {
+    it('mapeia os alunos da turma pelo id da turma', () => {
+      service.getStudentsByClassroom(3).subscribe((students) => {
+        expect(students).toEqual([{ id: 7, nome: 'Aluno A', sexo: 'M' }]);
+      });
+
+      const req = httpMock.expectOne(`${api_service}/classrooms/3/students`);
+      expect(req.request.method).toBe('GET');
+      req.flush({
+        students: [{
+          id: 7,
+          name: 'Aluno A',
+          birthDate: '2015-01-01',
+          gender: 'MALE',
+          classroomId: 3,
+          classroomName: 'Turma C',
+        }],
+      });
+    });
+  });
+
   describe('signals de estado', () => {
-    it('alimenta o signal turmasCarregadas após carregar as turmas', () => {
-      expect(service.turmasCarregadas()).toBeFalse();
+    it('alimenta o signal classroomsLoaded após carregar as turmas', () => {
+      expect(service.classroomsLoaded()).toBeFalse();
 
       service.getAll().subscribe();
       httpMock
         .expectOne(`${api_service}/director/classrooms`)
         .flush([{ id: 1, name: 'Turma A' }]);
 
-      expect(service.turmasCarregadas()).toBeTrue();
-      expect(service.turmas()).toEqual([{ id: 1, nome: 'Turma A' }]);
+      expect(service.classroomsLoaded()).toBeTrue();
+      expect(service.classrooms()).toEqual([{ id: 1, nome: 'Turma A' }]);
     });
 
-    it('remove a turma do signal turmas após exclusão', () => {
+    it('remove a turma do signal classrooms após exclusão', () => {
       service.getAll().subscribe();
       httpMock
         .expectOne(`${api_service}/director/classrooms`)
@@ -101,12 +123,12 @@ describe('ClassroomsService', () => {
           { id: 2, name: 'Turma B' },
         ]);
 
-      expect(service.turmas().length).toBe(2);
+      expect(service.classrooms().length).toBe(2);
 
       service.remove(1).subscribe();
       httpMock.expectOne(`${api_service}/director/classrooms/1`).flush(null);
 
-      expect(service.turmas()).toEqual([{ id: 2, nome: 'Turma B' }]);
+      expect(service.classrooms()).toEqual([{ id: 2, nome: 'Turma B' }]);
     });
   });
 

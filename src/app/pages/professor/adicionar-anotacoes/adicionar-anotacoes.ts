@@ -56,7 +56,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
   alunoSelecionado = signal<SelectableAluno | null>(null);
 
   /** Fonte única da verdade: o signal do service para turmas. */
-  turmas = this.classroomsService.turmas;
+  turmas = this.classroomsService.classrooms;
 
   /** Alunos vem do StudentsService quando responsável, ou do fluxo de seleção quando professor. */
   alunos = this.studentsService.alunos;

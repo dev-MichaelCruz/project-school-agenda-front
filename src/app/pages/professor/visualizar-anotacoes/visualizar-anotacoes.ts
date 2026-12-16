@@ -62,7 +62,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
   etapa = signal<'turma' | 'aluno' | 'lista'>('turma');
 
   /** Fonte única da verdade: os signals dos services. */
-  turmas = this.classroomsService.turmas;
+  turmas = this.classroomsService.classrooms;
   alunos = this.studentsService.alunos;
 
   turmaSelecionada = signal<Classroom | null>(null);
