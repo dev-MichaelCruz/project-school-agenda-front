@@ -31,6 +31,6 @@ export class SelecionarAlunoComponent {
   atualizar = output<void>();
   busca = signal('');
   alunosFiltrados = computed(() =>
-    this.alunos().filter((aluno) => matchesSearch(aluno.nome, this.busca()))
+    this.alunos().filter((aluno) => matchesSearch(aluno.name, this.busca()))
   );
 }

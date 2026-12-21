@@ -10,6 +10,6 @@ export interface StudentDTO {
 
 export interface Student {
   id: number;
-  nome: string;
-  sexo: 'M' | 'F';
+  name: string;
+  gender: 'M' | 'F';
 }

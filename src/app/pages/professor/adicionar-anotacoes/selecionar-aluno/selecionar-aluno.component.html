@@ -1,4 +1,4 @@
-<header class="page-header">
+﻿<header class="page-header">
 <h2>
   {{ titulo() }}
   <small class="text-muted">
@@ -18,7 +18,7 @@
 <div class="student-grid mt-4 d-flex gap-4 flex-wrap">
   @for (aluno of alunosFiltrados(); track aluno.id) {
     <button type="button" class="text-center container_aluno" (click)="selecionar.emit(aluno)">
-      <span class="student-name">{{ aluno.nome }}</span>
+      <span class="student-name">{{ aluno.name }}</span>
 
       <div class="image-container-rounded">
         @if ('sexo' in aluno && aluno.sexo === 'F') {

@@ -1,12 +1,14 @@
-import { Component, inject, ViewChild, ElementRef, AfterViewInit, OnInit } from '@angular/core';
+import { Component, inject, ViewChild, ElementRef, AfterViewInit, OnInit, DestroyRef } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
 
-import { FormArray, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { FamilyService } from '../../../services/family/family.service';
 
-import { FamilyDTO } from '../../../models/family.dto';
+import { ChildDTO, FamilyDTO } from '../../../models/family.dto';
 
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
@@ -16,7 +18,17 @@ import { AccessibleForm } from '../../../directives/accessible-form';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusElement } from '../../../utils/focus-management';
 
-declare var bootstrap: any;
+declare const bootstrap: any;
+
+interface CadastrarFamiliaFormValue {
+  name: string | null;
+  lastName: string | null;
+  email: string | null;
+  password: string | null;
+  children: CriancasFormValue[] | null;
+}
+
+type CriancasFormValue = Record<string, unknown>;
 
 @Component({
   selector: 'app-cadastrar-familia',
@@ -26,45 +38,44 @@ declare var bootstrap: any;
   styleUrl: './cadastrar-familia.scss',
 })
 export class CadastrarFamilia implements AfterViewInit, OnInit {
-  private fb = inject(FormBuilder);
+  private readonly fb = inject(FormBuilder);
 
-  private familyService = inject(FamilyService);
+  private readonly familyService = inject(FamilyService);
 
-  private classroomsService = inject(ClassroomsService);
+  private readonly classroomsService = inject(ClassroomsService);
+
+  private readonly destroyRef = inject(DestroyRef);
 
   @ViewChild('statusModal')
   modalElement!: ElementRef;
 
   private modalInstance: any;
 
-  modalTitulo = '';
+  modalTitle = '';
 
-  modalMensagem = '';
+  modalMessage = '';
 
-  turmas = [] as Classroom[];
+  /** Fonte única da verdade: o signal exposto pelo service. */
+  readonly classrooms = this.classroomsService.classrooms;
 
   form = this.fb.group({
-    nome: ['', [Validators.required, Validators.minLength(2)]],
+    name: ['', [Validators.required, Validators.minLength(2)]],
 
-    sobrenome: ['', [Validators.required, Validators.minLength(2)]],
+    lastName: ['', [Validators.required, Validators.minLength(2)]],
 
     email: ['', [Validators.required, Validators.email]],
 
-    senha: ['', [Validators.required, Validators.minLength(6), Validators.maxLength(255)]],
+    password: ['', [Validators.required, Validators.minLength(6), Validators.maxLength(255)]],
 
-    criancas: this.fb.array([this.criarCrianca()]),
+    children: this.fb.array([this.createChild()]),
   });
 
   ngOnInit(): void {
-    this.classroomsService.getAll().subscribe({
-      next: (res) => {
-        this.turmas = res;
-      },
-
-      error: (err) => {
-        console.error(err);
-
-        this.abrirModal('Erro', 'Não foi possível carregar as turmas.');
+    this.classroomsService.getAll().pipe(
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      error: () => {
+        this.openModal('Erro', 'Não foi possível carregar as turmas.');
       },
     });
   }
@@ -75,103 +86,104 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
     }
   }
 
-  get criancas(): FormArray {
-    return this.form.get('criancas') as FormArray;
+  get children(): FormArray {
+    return this.form.get('children') as FormArray;
   }
 
-  criarCrianca() {
+  private createChild(): FormGroup {
     return this.fb.group({
-      nome: ['', Validators.required],
+      name: ['', Validators.required],
 
-      sexo: ['', Validators.required],
+      gender: ['', Validators.required],
 
-      nascimento: ['', Validators.required],
+      birthDate: ['', Validators.required],
 
-      turma: ['', Validators.required],
+      classroom: ['', Validators.required],
     });
   }
 
-  adicionarCrianca(): void {
-    this.criancas.push(this.criarCrianca());
-    focusElement(`#child_name_${this.criancas.length - 1}`);
+  addChild(): void {
+    this.children.push(this.createChild());
+    focusElement(`#child_name_${this.children.length - 1}`);
   }
 
-  removerCrianca(index: number): void {
-    if (this.criancas.length > 1) {
-      this.criancas.removeAt(index);
-      focusElement(`#child_name_${Math.min(index, this.criancas.length - 1)}`);
+  removeChild(index: number): void {
+    if (this.children.length > 1) {
+      this.children.removeAt(index);
+      focusElement(`#child_name_${Math.min(index, this.children.length - 1)}`);
     }
   }
 
-  abrirModal(titulo: string, mensagem: string): void {
-    this.modalTitulo = titulo;
+  openModal(title: string, message: string): void {
+    this.modalTitle = title;
 
-    this.modalMensagem = mensagem;
+    this.modalMessage = message;
 
     this.modalInstance?.show();
   }
 
-  fecharModal(): void {
+  closeModal(): void {
     this.modalInstance?.hide();
   }
 
-  cadastrar(): void {
-    if (this.form.invalid || this.criancas.length === 0) {
+  register(): void {
+    if (this.form.invalid || this.children.length === 0) {
       this.form.markAllAsTouched();
 
       return;
     }
 
-    const formValue = this.form.getRawValue();
+    const familyDTO = this.buildFamilyDTO(this.form.getRawValue());
 
-    const familiaDTO: FamilyDTO = {
-      firstName: formValue.nome ?? '',
-
-      lastName: formValue.sobrenome ?? '',
-
-      email: formValue.email ?? '',
-
-      password: formValue.senha ?? '',
-
-      children: (formValue.criancas ?? []).map((crianca) => ({
-        name: crianca.nome ?? '',
-
-        gender: crianca.sexo === 'M' ? 'MALE' : 'FEMALE',
-
-        birthDate: crianca.nascimento ?? '',
-
-        classroomId: this.turmas.find((turma) => turma.nome === crianca.turma)?.id ?? 0,
-      })),
-    };
-
-    this.familyService.create(familiaDTO).subscribe({
+    this.familyService.create(familyDTO).subscribe({
       next: (response) => {
-        this.abrirModal('Sucesso', `Família ${response.name} cadastrada com sucesso!`);
+        this.openModal('Sucesso', `Família ${response.name} cadastrada com sucesso!`);
 
-        this.form.reset();
-
-        this.criancas.clear();
-
-        this.criancas.push(this.criarCrianca());
+        this.resetForm();
       },
 
       error: (error) => {
-        console.error(error);
-
-        let mensagem = 'Erro desconhecido ao cadastrar família.';
-
-        if (typeof error?.error === 'string') {
-          mensagem = error.error;
-        } else if (error?.error?.message) {
-          mensagem = error.error.message;
-        } else if (error?.error?.error) {
-          mensagem = error.error.error;
-        } else if (Array.isArray(error?.error?.errors)) {
-          mensagem = error.error.errors.join(', ');
-        }
-
-        this.abrirModal('Erro', mensagem);
+        this.openModal('Erro', this.extractErrorMessage(error, 'Erro desconhecido ao cadastrar família.'));
       },
     });
+  }
+
+  private buildFamilyDTO(formValue: CadastrarFamiliaFormValue): FamilyDTO {
+    return {
+      firstName: formValue.name ?? '',
+      lastName: formValue.lastName ?? '',
+      email: formValue.email ?? '',
+      password: formValue.password ?? '',
+      children: (formValue.children ?? []).map((child) => this.buildChildDTO(child)),
+    };
+  }
+
+  private buildChildDTO(child: CriancasFormValue): ChildDTO {
+    return {
+      name: child['name'] as string ?? '',
+      gender: child['gender'] === 'M' ? 'MALE' : 'FEMALE',
+      birthDate: child['birthDate'] as string ?? '',
+      classroomId: this.resolveClassroomId(child['classroom'] as string | null),
+    };
+  }
+
+  private resolveClassroomId(classroomName: string | null): number {
+    return this.classrooms().find((classroom) => classroom.name === classroomName)?.id ?? 0;
+  }
+
+  private extractErrorMessage(error: any, fallback: string): string {
+    if (typeof error?.error === 'string') return error.error;
+    if (error?.error?.message) return error.error.message;
+    if (error?.error?.error) return error.error.error;
+    if (Array.isArray(error?.error?.errors)) return error.error.errors.join(', ');
+    return fallback;
+  }
+
+  private resetForm(): void {
+    this.form.reset();
+
+    this.children.clear();
+
+    this.children.push(this.createChild());
   }
 }

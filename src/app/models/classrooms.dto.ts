@@ -13,7 +13,7 @@ export interface ClassroomsResponseDTO {
 
 export interface Classroom {
   id: number;
-  nome: string;
+  name: string;
 }
 
 export interface StudentsByClassroomResponseDTO {

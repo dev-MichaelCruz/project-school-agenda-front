@@ -64,7 +64,7 @@ export class ClassroomsService {
 
   /** Ponto único de conversão de ClassroomDTO → model do app. */
   private toClassroom(dto: ClassroomDTO): Classroom {
-    return { id: dto.id, nome: dto.name };
+    return { id: dto.id, name: dto.name };
   }
 
   private toClassrooms(res: ClassroomsResponseDTO): Classroom[] {
@@ -73,6 +73,6 @@ export class ClassroomsService {
 
   /** Ponto único de conversão de StudentDTO → model do app. */
   private toStudent(dto: StudentDTO): Student {
-    return { id: dto.id, nome: dto.name, sexo: dto.gender === 'MALE' ? 'M' : 'F' };
+    return { id: dto.id, name: dto.name, gender: dto.gender === 'MALE' ? 'M' : 'F' };
   }
 }

@@ -29,6 +29,6 @@ export class StudentsService {
 
   /** Ponto único de conversão DTO → model do app. */
   private toStudent(dto: StudentDTO): Student {
-    return { id: dto.id, nome: dto.name, sexo: dto.gender === 'MALE' ? 'M' : 'F' };
+    return { id: dto.id, name: dto.name, gender: dto.gender === 'MALE' ? 'M' : 'F' };
   }
 }

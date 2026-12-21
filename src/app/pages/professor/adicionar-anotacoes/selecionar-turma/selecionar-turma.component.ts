@@ -27,6 +27,6 @@ export class SelecionarTurmaComponent {
   atualizar = output<void>();
   busca = signal('');
   turmasFiltradas = computed(() =>
-    this.turmas().filter((turma) => matchesSearch(turma.nome, this.busca()))
+    this.turmas().filter((turma) => matchesSearch(turma.name, this.busca()))
   );
 }

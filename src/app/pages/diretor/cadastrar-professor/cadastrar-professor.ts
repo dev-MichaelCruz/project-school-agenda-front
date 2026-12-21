@@ -1,8 +1,10 @@
-import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, inject } from '@angular/core';
+﻿import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, inject, DestroyRef } from '@angular/core';
 
 import { FormArray, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 
 import { CommonModule } from '@angular/common';
+
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
@@ -32,39 +34,40 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
 
   private teachersService = inject(TeachersService);
 
+  private destroyRef = inject(DestroyRef);
+
   @ViewChild('statusModal')
   modalElement!: ElementRef;
 
   private modalInstance: any;
 
-  modalTitulo = '';
+  modalTitle = '';
 
-  modalMensagem = '';
+  modalMessage = '';
 
-  turmasDisponiveis: Classroom[] = [];
+  /** Fonte única da verdade: o signal exposto pelo service. */
+  readonly availableClassrooms = this.classroomsService.classrooms;
 
   form = this.fb.group({
-    nome: ['', [Validators.required, Validators.minLength(2)]],
+    name: ['', [Validators.required, Validators.minLength(2)]],
 
-    sobrenome: ['', [Validators.required, Validators.minLength(2)]],
+    lastName: ['', [Validators.required, Validators.minLength(2)]],
 
     email: ['', [Validators.required, Validators.email]],
 
-    senha: ['', [Validators.required, Validators.minLength(6), Validators.maxLength(255)]],
+    password: ['', [Validators.required, Validators.minLength(6), Validators.maxLength(255)]],
 
-    turmas: this.fb.array([this.fb.control('', Validators.required)]),
+    classrooms: this.fb.array([this.fb.control('', Validators.required)]),
   });
 
   ngOnInit(): void {
-    this.classroomsService.getAll().subscribe({
-      next: (res) => {
-        this.turmasDisponiveis = res;
-      },
-
+    this.classroomsService.getAll().pipe(
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
       error: (err) => {
         console.error(err);
 
-        this.abrirModal('Erro', 'Não foi possível carregar as turmas.');
+        this.openModal('Erro', 'Não foi possível carregar as turmas.');
       },
     });
   }
@@ -75,35 +78,35 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
     }
   }
 
-  get turmas(): FormArray {
-    return this.form.get('turmas') as FormArray;
+  get classrooms(): FormArray {
+    return this.form.get('classrooms') as FormArray;
   }
 
-  adicionarTurma(): void {
-    this.turmas.push(this.fb.control('', Validators.required));
-    focusElement(`#teacher-class-${this.turmas.length - 1}`);
+  addClassroom(): void {
+    this.classrooms.push(this.fb.control('', Validators.required));
+    focusElement(`#teacher-class-${this.classrooms.length - 1}`);
   }
 
-  removerTurma(index: number): void {
-    if (this.turmas.length > 1) {
-      this.turmas.removeAt(index);
-      focusElement(`#teacher-class-${Math.min(index, this.turmas.length - 1)}`);
+  removeClassroom(index: number): void {
+    if (this.classrooms.length > 1) {
+      this.classrooms.removeAt(index);
+      focusElement(`#teacher-class-${Math.min(index, this.classrooms.length - 1)}`);
     }
   }
 
-  abrirModal(titulo: string, mensagem: string): void {
-    this.modalTitulo = titulo;
+  openModal(title: string, message: string): void {
+    this.modalTitle = title;
 
-    this.modalMensagem = mensagem;
+    this.modalMessage = message;
 
     this.modalInstance?.show();
   }
 
-  fecharModal(): void {
+  closeModal(): void {
     this.modalInstance?.hide();
   }
 
-  cadastrar(): void {
+  register(): void {
     if (this.form.invalid) {
       this.form.markAllAsTouched();
 
@@ -112,51 +115,51 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
 
     const formValue = this.form.getRawValue();
 
-    const classroomIds = (formValue.turmas ?? [])
-      .map((nomeTurma) => {
-        return this.turmasDisponiveis.find((turma) => turma.nome === nomeTurma)?.id;
+    const classroomIds = (formValue.classrooms ?? [])
+      .map((classroomName) => {
+        return this.availableClassrooms().find((classroom) => classroom.name === classroomName)?.id;
       })
       .filter((id): id is number => !!id);
 
-    const professorDTO: TeacherDTO = {
-      firstName: formValue.nome ?? '',
+    const teacherDTO: TeacherDTO = {
+      firstName: formValue.name ?? '',
 
-      lastName: formValue.sobrenome ?? '',
+      lastName: formValue.lastName ?? '',
 
       email: formValue.email ?? '',
 
-      password: formValue.senha ?? '',
+      password: formValue.password ?? '',
 
       classroomIds,
     };
 
-    this.teachersService.create(professorDTO).subscribe({
+    this.teachersService.create(teacherDTO).subscribe({
       next: (response) => {
-        this.abrirModal('Sucesso', `Professor ${response.name} cadastrado com sucesso!`);
+        this.openModal('Sucesso', `Professor ${response.name} cadastrado com sucesso!`);
 
         this.form.reset();
 
-        this.turmas.clear();
+        this.classrooms.clear();
 
-        this.turmas.push(this.fb.control('', Validators.required));
+        this.classrooms.push(this.fb.control('', Validators.required));
       },
 
       error: (error) => {
         console.error(error);
 
-        let mensagem = 'Erro desconhecido ao cadastrar professor.';
+        let message = 'Erro desconhecido ao cadastrar professor.';
 
         if (typeof error?.error === 'string') {
-          mensagem = error.error;
+          message = error.error;
         } else if (error?.error?.message) {
-          mensagem = error.error.message;
+          message = error.error.message;
         } else if (error?.error?.error) {
-          mensagem = error.error.error;
+          message = error.error.error;
         } else if (Array.isArray(error?.error?.errors)) {
-          mensagem = error.error.errors.join(', ');
+          message = error.error.errors.join(', ');
         }
 
-        this.abrirModal('Erro', mensagem);
+        this.openModal('Erro', message);
       },
     });
   }

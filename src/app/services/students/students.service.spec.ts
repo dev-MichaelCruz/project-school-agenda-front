@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+﻿import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import {
@@ -49,8 +49,8 @@ describe('StudentsService', () => {
 
       service.myStudents().subscribe((students) => {
         expect(students).toEqual([
-          { id: 1, nome: 'Ana', sexo: 'F' },
-          { id: 2, nome: 'Beto', sexo: 'M' },
+          { id: 1, name: 'Ana', gender: 'F' },
+          { id: 2, name: 'Beto', gender: 'M' },
         ]);
       });
 

@@ -1,4 +1,4 @@
-import { Type, WritableSignal, provideZonelessChangeDetection, signal } from '@angular/core';
+﻿import { Type, WritableSignal, provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Observable, Subject } from 'rxjs';
 import { FamilyService } from '../../services/family/family.service';
@@ -174,6 +174,6 @@ testLoading(
 testLoading(
   'Gerenciar turmas', GerenciarTurmas, ClassroomsService, 'getAll',
   (page) => page.carregarTurmas(),
-  { id: 1, nome: 'Turma de teste' }, 'Turma de teste',
+  { id: 1, name: 'Turma de teste' }, 'Turma de teste',
   { classrooms: signal<object[]>([]), classroomsLoaded: signal(false) },
 );

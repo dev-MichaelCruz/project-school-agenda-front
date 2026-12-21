@@ -6,9 +6,12 @@ import {
   ElementRef,
   ViewChild,
   AfterViewInit,
+  DestroyRef,
 } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
+
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { SelecionarTurmaComponent } from './selecionar-turma/selecionar-turma.component';
 import { SelecionarAlunoComponent } from './selecionar-aluno/selecionar-aluno.component';
@@ -46,6 +49,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
   private studentsService = inject(StudentsService);
   private notesService = inject(NotesService);
   private classroomsService = inject(ClassroomsService);
+  private destroyRef = inject(DestroyRef);
 
   role = this.auth.role;
   roleEnum = roleEnum;
@@ -83,14 +87,18 @@ export class AdicionarAnotacoes implements AfterViewInit {
       if (role === roleEnum.RESPONSIBLE) {
         this.etapa.set('aluno');
 
-        this.studentsService.myStudents().subscribe({
+        this.studentsService.myStudents().pipe(
+          takeUntilDestroyed(this.destroyRef),
+        ).subscribe({
           error: () => {},
         });
       }
 
       // TEACHER → BUSCAR TURMAS
       if (role === roleEnum.TEACHER) {
-        this.classroomsService.myClassrooms().subscribe({
+        this.classroomsService.myClassrooms().pipe(
+          takeUntilDestroyed(this.destroyRef),
+        ).subscribe({
           error: (err) => {
             console.error(err);
           },
@@ -103,7 +111,9 @@ export class AdicionarAnotacoes implements AfterViewInit {
     this.turmaSelecionada.set(turma);
     this.alunoSelecionado.set(null);
 
-    this.classroomsService.getClassroomsByStudent(turma.id).subscribe({
+    this.classroomsService.getClassroomsByStudent(turma.id).pipe(
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
       next: () => {
         // O signal do service (alunos) já foi atualizado; aqui só navega.
         this.etapa.set('aluno');
@@ -117,7 +127,9 @@ export class AdicionarAnotacoes implements AfterViewInit {
   }
 
   atualizarTurmas(): void {
-    this.classroomsService.myClassrooms().subscribe({
+    this.classroomsService.myClassrooms().pipe(
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
       error: () => this.abrirModal('Não foi possível atualizar as turmas.'),
     });
   }
@@ -128,7 +140,9 @@ export class AdicionarAnotacoes implements AfterViewInit {
       ? this.studentsService.myStudents()
       : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
 
-    request?.subscribe({
+    request?.pipe(
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
       error: () => this.abrirModal('Não foi possível atualizar os alunos.'),
     });
   }
@@ -164,7 +178,9 @@ export class AdicionarAnotacoes implements AfterViewInit {
     this.notesService.create(aluno.id,
       dados.texto,
       visibleToResponsible,
-      dados.imagem).subscribe({
+      dados.imagem).pipe(
+        takeUntilDestroyed(this.destroyRef),
+      ).subscribe({
         next: () => {
           this.formulario?.limpar();
           this.abrirModal('Anotação salva com sucesso');
