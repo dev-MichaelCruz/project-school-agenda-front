@@ -1,4 +1,4 @@
-import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal, ViewChild, ElementRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timeout, TimeoutError } from 'rxjs';
 
@@ -24,8 +24,8 @@ declare const bootstrap: any;
   styleUrl: './deletar-familia.scss',
 })
 export class DeletarFamilia implements OnInit {
-  private familyService = inject(FamilyService);
-  private destroyRef = inject(DestroyRef);
+  private readonly familyService = inject(FamilyService);
+  private readonly destroyRef = inject(DestroyRef);
 
   estadoDados = signal<DataLoadState>('idle');
 
@@ -43,6 +43,11 @@ export class DeletarFamilia implements OnInit {
 
   toastMensagem = '';
   erroExclusao = signal('');
+
+  @ViewChild('modalDeleteFamilia')
+  private modalElement!: ElementRef<HTMLElement>;
+
+  private modalInstance: any;
 
   fecharMensagem(): void {
     this.toastVisivel = false;
@@ -77,13 +82,13 @@ export class DeletarFamilia implements OnInit {
     this.erroExclusao.set('');
     this.familiaSelecionada = familia;
 
-    const modalElement = document.getElementById('modalDeleteFamilia');
+    if (!this.modalElement?.nativeElement) return;
 
-    if (!modalElement) return;
+    if (!this.modalInstance) {
+      this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
+    }
 
-    const modal = new bootstrap.Modal(modalElement);
-
-    modal.show();
+    this.modalInstance.show();
   }
 
   confirmarDelete(): void {
@@ -97,12 +102,8 @@ export class DeletarFamilia implements OnInit {
       next: () => {
         // O signal do service já sincroniza a lista localmente via tap.
 
-        const modalElement = document.getElementById('modalDeleteFamilia');
-
-        if (modalElement) {
-          const modal = bootstrap.Modal.getInstance(modalElement);
-
-          modal?.hide();
+        if (this.modalInstance) {
+          this.modalInstance.hide();
         }
 
         this.toastMensagem = `${nome} foi deletada com sucesso`;
@@ -112,8 +113,6 @@ export class DeletarFamilia implements OnInit {
       },
 
       error: (err) => {
-        console.error(err);
-
         this.erroExclusao.set('Não foi possível excluir a família. Tente novamente.');
       },
     });

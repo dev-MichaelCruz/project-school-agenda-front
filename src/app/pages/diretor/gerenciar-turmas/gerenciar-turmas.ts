@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { Component, DestroyRef, inject, OnInit, signal, ViewChild, ElementRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timeout, TimeoutError } from 'rxjs';
 import { DataFeedback } from '../../../components/data-feedback/data-feedback';
@@ -25,10 +25,10 @@ declare var bootstrap: any;
   styleUrl: './gerenciar-turmas.scss',
 })
 export class GerenciarTurmas implements OnInit {
-  private fb = inject(FormBuilder);
+  private readonly fb = inject(FormBuilder);
 
-  private classroomsService = inject(ClassroomsService);
-  private destroyRef = inject(DestroyRef);
+  private readonly classroomsService = inject(ClassroomsService);
+  private readonly destroyRef = inject(DestroyRef);
 
   estadoDados = signal<DataLoadState>('idle');
 
@@ -39,7 +39,16 @@ export class GerenciarTurmas implements OnInit {
 
   turmaSelecionada = signal<Classroom | null>(null);
 
-  modalMensagem = '';
+  modalMensagem = signal('');
+
+  @ViewChild('modalExcluirTurma')
+  private modalExcluirElement!: ElementRef<HTMLElement>;
+
+  @ViewChild('modalMensagemTurma')
+  private modalMensagemElement!: ElementRef<HTMLElement>;
+
+  private modalExcluirInstance: any;
+  private modalMensagemInstance: any;
 
   form = this.fb.group({
     turma: ['', Validators.required],
@@ -109,9 +118,13 @@ export class GerenciarTurmas implements OnInit {
   abrirModalExcluir(turma: Classroom): void {
     this.turmaSelecionada.set(turma);
 
-    const modal = new bootstrap.Modal(document.getElementById('modalExcluirTurma'));
+    if (!this.modalExcluirElement?.nativeElement) return;
 
-    modal.show();
+    if (!this.modalExcluirInstance) {
+      this.modalExcluirInstance = new bootstrap.Modal(this.modalExcluirElement.nativeElement);
+    }
+
+    this.modalExcluirInstance.show();
   }
 
   confirmarExclusao(): void {
@@ -129,8 +142,6 @@ export class GerenciarTurmas implements OnInit {
       },
 
       error: (error) => {
-        console.error(error);
-
         let mensagem = 'Erro ao deletar turma.';
 
         if (typeof error?.error === 'string') {
@@ -145,18 +156,20 @@ export class GerenciarTurmas implements OnInit {
   }
 
   fecharModalExcluir(): void {
-    const modalEl = document.getElementById('modalExcluirTurma');
-
-    const modal = bootstrap.Modal.getInstance(modalEl);
-
-    modal?.hide();
+    if (this.modalExcluirInstance) {
+      this.modalExcluirInstance.hide();
+    }
   }
 
   abrirModalMensagem(mensagem: string): void {
-    this.modalMensagem = mensagem;
+    this.modalMensagem.set(mensagem);
 
-    const modal = new bootstrap.Modal(document.getElementById('modalMensagemTurma'));
+    if (!this.modalMensagemElement?.nativeElement) return;
 
-    modal.show();
+    if (!this.modalMensagemInstance) {
+      this.modalMensagemInstance = new bootstrap.Modal(this.modalMensagemElement.nativeElement);
+    }
+
+    this.modalMensagemInstance.show();
   }
 }

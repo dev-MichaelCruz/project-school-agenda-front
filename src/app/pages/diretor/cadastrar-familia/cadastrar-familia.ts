@@ -1,4 +1,4 @@
-import { Component, inject, ViewChild, ElementRef, AfterViewInit, OnInit, DestroyRef } from '@angular/core';
+import { Component, inject, ViewChild, ElementRef, AfterViewInit, OnInit, DestroyRef, signal } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
 
@@ -47,13 +47,13 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
   private readonly destroyRef = inject(DestroyRef);
 
   @ViewChild('statusModal')
-  modalElement!: ElementRef;
+  readonly modalElement!: ElementRef<HTMLElement>;
 
   private modalInstance: any;
 
-  modalTitle = '';
+  modalTitle = signal('');
 
-  modalMessage = '';
+  modalMessage = signal('');
 
   /** Fonte única da verdade: o signal exposto pelo service. */
   readonly classrooms = this.classroomsService.classrooms;
@@ -92,13 +92,13 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
 
   private createChild(): FormGroup {
     return this.fb.group({
-      name: ['', Validators.required],
+      name: ['', [Validators.required]],
 
-      gender: ['', Validators.required],
+      gender: ['', [Validators.required]],
 
-      birthDate: ['', Validators.required],
+      birthDate: ['', [Validators.required]],
 
-      classroom: ['', Validators.required],
+      classroom: ['', [Validators.required]],
     });
   }
 
@@ -115,10 +115,8 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
   }
 
   openModal(title: string, message: string): void {
-    this.modalTitle = title;
-
-    this.modalMessage = message;
-
+    this.modalTitle.set(title);
+    this.modalMessage.set(message);
     this.modalInstance?.show();
   }
 
@@ -171,11 +169,12 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
     return this.classrooms().find((classroom) => classroom.name === classroomName)?.id ?? 0;
   }
 
-  private extractErrorMessage(error: any, fallback: string): string {
-    if (typeof error?.error === 'string') return error.error;
-    if (error?.error?.message) return error.error.message;
-    if (error?.error?.error) return error.error.error;
-    if (Array.isArray(error?.error?.errors)) return error.error.errors.join(', ');
+  private extractErrorMessage(error: unknown, fallback: string): string {
+    const err = error as any;
+    if (typeof err?.error === 'string') return err.error;
+    if (err?.error?.message) return err.error.message;
+    if (err?.error?.error) return err.error.error;
+    if (Array.isArray(err?.error?.errors)) return err.error.errors.join(', ');
     return fallback;
   }
 

@@ -1,4 +1,4 @@
-﻿import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, inject, DestroyRef } from '@angular/core';
+﻿import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, inject, DestroyRef, signal } from '@angular/core';
 
 import { FormArray, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 
@@ -28,22 +28,22 @@ declare var bootstrap: any;
   styleUrl: './cadastrar-professor.scss',
 })
 export class CadastrarProfessor implements OnInit, AfterViewInit {
-  private fb = inject(FormBuilder);
+  private readonly fb = inject(FormBuilder);
 
-  private classroomsService = inject(ClassroomsService);
+  private readonly classroomsService = inject(ClassroomsService);
 
-  private teachersService = inject(TeachersService);
+  private readonly teachersService = inject(TeachersService);
 
-  private destroyRef = inject(DestroyRef);
+  private readonly destroyRef = inject(DestroyRef);
 
   @ViewChild('statusModal')
-  modalElement!: ElementRef;
+  readonly modalElement!: ElementRef<HTMLElement>;
 
   private modalInstance: any;
 
-  modalTitle = '';
+  readonly modalTitle = signal('');
 
-  modalMessage = '';
+  readonly modalMessage = signal('');
 
   /** Fonte única da verdade: o signal exposto pelo service. */
   readonly availableClassrooms = this.classroomsService.classrooms;
@@ -95,10 +95,8 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
   }
 
   openModal(title: string, message: string): void {
-    this.modalTitle = title;
-
-    this.modalMessage = message;
-
+    this.modalTitle.set(title);
+    this.modalMessage.set(message);
     this.modalInstance?.show();
   }
 

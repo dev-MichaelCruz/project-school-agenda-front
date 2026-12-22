@@ -153,7 +153,7 @@
     <div class="modal-content">
       <div class="modal-header">
         <h2 id="teacher-modal-title" class="modal-title fs-5">
-          {{ modalTitle }}
+          {{ modalTitle() }}
         </h2>
 
         <button type="button" class="btn-close" aria-label="Fechar aviso" (click)="closeModal()"></button>
@@ -161,7 +161,7 @@
 
       <div class="modal-body" id="teacher-modal-description">
         <p>
-          {{ modalMessage }}
+          {{ modalMessage() }}
         </p>
       </div>
 

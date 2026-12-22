@@ -1,4 +1,4 @@
-import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal, ViewChild, ElementRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timeout, TimeoutError } from 'rxjs';
 
@@ -23,8 +23,8 @@ declare const bootstrap: any;
   styleUrl: './deletar-professor.scss',
 })
 export class DeletarProfessor implements OnInit {
-  private professorService = inject(TeachersService);
-  private destroyRef = inject(DestroyRef);
+  private readonly professorService = inject(TeachersService);
+  private readonly destroyRef = inject(DestroyRef);
 
   estadoDados = signal<DataLoadState>('idle');
 
@@ -42,6 +42,11 @@ export class DeletarProfessor implements OnInit {
 
   toastMensagem = '';
   erroExclusao = signal('');
+
+  @ViewChild('modalDeleteProfessor')
+  private modalElement!: ElementRef<HTMLElement>;
+
+  private modalInstance: any;
 
   fecharMensagem(): void {
     this.toastVisivel = false;
@@ -76,13 +81,13 @@ export class DeletarProfessor implements OnInit {
     this.erroExclusao.set('');
     this.professorSelecionado = professor;
 
-    const modalElement = document.getElementById('modalDeleteProfessor');
+    if (!this.modalElement?.nativeElement) return;
 
-    if (!modalElement) return;
+    if (!this.modalInstance) {
+      this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
+    }
 
-    const modal = new bootstrap.Modal(modalElement);
-
-    modal.show();
+    this.modalInstance.show();
   }
 
   confirmarDelete(): void {
@@ -94,12 +99,8 @@ export class DeletarProfessor implements OnInit {
       next: () => {
         // O signal do service já sincroniza a lista localmente via tap.
 
-        const modalElement = document.getElementById('modalDeleteProfessor');
-
-        if (modalElement) {
-          const modal = bootstrap.Modal.getInstance(modalElement);
-
-          modal?.hide();
+        if (this.modalInstance) {
+          this.modalInstance.hide();
         }
 
         this.toastMensagem = `O professor ${nome} foi deletado com sucesso`;
@@ -109,8 +110,6 @@ export class DeletarProfessor implements OnInit {
       },
 
       error: (err) => {
-        console.error(err);
-
         let mensagem = 'Erro ao deletar professor.';
 
         if (typeof err?.error === 'string') {
