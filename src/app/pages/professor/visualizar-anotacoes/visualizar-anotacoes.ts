@@ -1,5 +1,6 @@
 import {
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
@@ -10,6 +11,7 @@ import {
 } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ListToolbar } from '../../../components/list-toolbar/list-toolbar';
 import { matchesSearch } from '../../../utils/search';
 
@@ -26,13 +28,23 @@ import { StudentsService } from '../../../services/students/students.service';
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
 import { Note } from '../../../models/notes.dto';
-import { Student } from '../../../models/students.dto';
+import { NoteDTO } from '../../../models/notes.dto';
 import { Classroom } from '../../../models/classrooms.dto';
 import { SelectableAluno } from '../../../models/selectable';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
 
 declare var bootstrap: any;
+
+interface BootstrapModalLike {
+  show(): void;
+  hide(): void;
+}
+
+/** Cria a instância do modal Bootstrap, se o script estiver carregado. */
+function createBootstrapModal(element: HTMLElement | null): BootstrapModalLike | null {
+  return typeof bootstrap !== 'undefined' && element ? new bootstrap.Modal(element) : null;
+}
 
 @Component({
   selector: 'app-visualizar-anotacoes',
@@ -51,10 +63,11 @@ declare var bootstrap: any;
 })
 export class VisualizarAnotacoesComponent implements AfterViewInit {
 
-  private auth = inject(AuthService);
-  private notesService = inject(NotesService);
-  private studentsService = inject(StudentsService);
-  private classroomsService = inject(ClassroomsService);
+  private readonly auth = inject(AuthService);
+  private readonly notesService = inject(NotesService);
+  private readonly studentsService = inject(StudentsService);
+  private readonly classroomsService = inject(ClassroomsService);
+  private readonly destroyRef = inject(DestroyRef);
 
   role = this.auth.role;
   roleEnum = roleEnum;
@@ -84,24 +97,18 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
   selecionadaId = signal<number | null>(null);
 
-  @ViewChild('statusModal') modalRef!: ElementRef;
+  @ViewChild('statusModal') private modalElement?: ElementRef<HTMLElement>;
 
-  private modalInstance: any;
+  private modalInstance: BootstrapModalLike | null = null;
 
   modalTitulo = signal('');
   modalMensagem = signal('');
 
   ngAfterViewInit(): void {
-
-    if (typeof bootstrap !== 'undefined' && this.modalRef?.nativeElement) {
-      this.modalInstance = new bootstrap.Modal(
-        this.modalRef.nativeElement
-      );
-    }
+    this.modalInstance = createBootstrapModal(this.modalElement?.nativeElement ?? null);
   }
 
   abrirModal(titulo: string, mensagem: string): void {
-
     this.modalTitulo.set(titulo);
     this.modalMensagem.set(mensagem);
 
@@ -120,95 +127,50 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
       if (!role) return;
 
-      // RESPONSIBLE
-
+      // RESPONSABLE
       if (role === roleEnum.RESPONSIBLE) {
-
         this.etapa.set('aluno');
 
         this.studentsService
           .myStudents()
-          .subscribe({
-            error: () => {},
-          });
+          .pipe(takeUntilDestroyed(this.destroyRef))
+          .subscribe({ error: () => {} });
       }
 
       // TEACHER
-
       if (role === roleEnum.TEACHER) {
-
         this.classroomsService
           .myClassrooms()
-          .subscribe({
-            error: (err) => {
-              console.error(err);
-            },
-          });
+          .pipe(takeUntilDestroyed(this.destroyRef))
+          .subscribe({ error: (err) => console.error(err) });
       }
     });
 
     effect(() => {
 
       const aluno = this.alunoSelecionado();
-      const role = this.role();
+      if (!aluno) return;
 
-      if (!aluno || !role) return;
-
+      // O contador de atualização força uma recarga manual sob demanda.
       this.atualizacao();
 
       this.notesService
         .list(aluno.id)
+        .pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({
-
-          next: (notas) => {
-
-            // PROFESSOR
-
-            if (role === roleEnum.TEACHER) {
-
-              // enviadas pelos responsáveis
-
-              this.anotacoes.set(
-                notas.filter(
-                  (n) => n.authorRole === roleEnum.RESPONSIBLE
-                )
-              );
-
-              // enviadas pelos professores
-
-              this.anotacoesPais.set(
-                notas.filter(
-                  (n) => n.authorRole === roleEnum.TEACHER
-                )
-              );
-
-            } else {
-
-              // enviadas pelos responsáveis
-
-              this.anotacoes.set(
-                notas.filter(
-                  (n) => n.authorRole === roleEnum.RESPONSIBLE
-                )
-              );
-
-              // enviadas pelos professores
-
-              this.anotacoesPais.set(
-                notas.filter(
-                  (n) => n.authorRole === roleEnum.TEACHER
-                )
-              );
-            }
-
-            this.etapa.set('lista');
-            focusMainHeading();
-          },
-
+          next: (notas) => this.classificarAnotacoes(notas),
           error: () => this.abrirModal('Erro', 'Não foi possível carregar as anotações.'),
-
         });
     });
+  }
+
+  /** Separa as anotações entre as enviadas por responsáveis e por professores. */
+  private classificarAnotacoes(notas: Note[]): void {
+    this.anotacoes.set(notas.filter((nota) => nota.authorRole === roleEnum.RESPONSIBLE));
+    this.anotacoesPais.set(notas.filter((nota) => nota.authorRole === roleEnum.TEACHER));
+
+    this.etapa.set('lista');
+    focusMainHeading();
   }
 
   anotacaoSelecionada = computed(() => {
@@ -227,21 +189,19 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
   selecionarTurma(turma: Classroom): void {
 
     this.turmaSelecionada.set(turma);
+    this.alunoSelecionado.set(null);
+    this.busca.set('');
 
     this.classroomsService
       .getClassroomsByStudent(turma.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-
         next: () => {
           // O signal do service (alunos) já foi atualizado; aqui só navega.
           this.etapa.set('aluno');
           focusMainHeading();
         },
-
-        error: (err) => {
-          console.error(err);
-        },
-
+        error: (err) => console.error(err),
       });
   }
 
@@ -252,9 +212,12 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
   }
 
   atualizarTurmas(): void {
-    this.classroomsService.myClassrooms().subscribe({
-      error: () => this.abrirModal('Erro', 'Não foi possível atualizar as turmas.'),
-    });
+    this.classroomsService
+      .myClassrooms()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        error: () => this.abrirModal('Erro', 'Não foi possível atualizar as turmas.'),
+      });
   }
 
   atualizarAlunos(): void {
@@ -263,7 +226,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
       ? this.studentsService.myStudents()
       : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
 
-    request?.subscribe({
+    request?.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       error: () => this.abrirModal('Erro', 'Não foi possível atualizar os alunos.'),
     });
   }
@@ -325,6 +288,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
     this.notesService
       .setStatus(nota.raw, 'RESOLVED')
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
 
         next: () => {

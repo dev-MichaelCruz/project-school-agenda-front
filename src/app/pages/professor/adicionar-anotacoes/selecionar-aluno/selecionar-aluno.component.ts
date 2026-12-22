@@ -3,7 +3,7 @@ import {
   computed,
   input,
   output,
-  signal
+  signal,
 } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
@@ -29,7 +29,9 @@ export class SelecionarAlunoComponent {
   selecionar = output<SelectableAluno>();
   voltar = output<void>();
   atualizar = output<void>();
+
   busca = signal('');
+
   alunosFiltrados = computed(() =>
     this.alunos().filter((aluno) => matchesSearch(aluno.name, this.busca()))
   );

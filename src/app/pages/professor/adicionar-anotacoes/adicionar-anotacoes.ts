@@ -32,6 +32,16 @@ import { focusMainHeading } from '../../../utils/focus-management';
 
 declare var bootstrap: any;
 
+interface BootstrapModalLike {
+  show(): void;
+  hide(): void;
+}
+
+/** Cria a instância do modal Bootstrap, se o script estiver carregado. */
+function createBootstrapModal(element: HTMLElement | null): BootstrapModalLike | null {
+  return typeof bootstrap !== 'undefined' && element ? new bootstrap.Modal(element) : null;
+}
+
 @Component({
   selector: 'app-adicionar-anotacoes',
   standalone: true,
@@ -45,11 +55,11 @@ declare var bootstrap: any;
   templateUrl: './adicionar-anotacoes.html',
 })
 export class AdicionarAnotacoes implements AfterViewInit {
-  private auth = inject(AuthService);
-  private studentsService = inject(StudentsService);
-  private notesService = inject(NotesService);
-  private classroomsService = inject(ClassroomsService);
-  private destroyRef = inject(DestroyRef);
+  private readonly auth = inject(AuthService);
+  private readonly studentsService = inject(StudentsService);
+  private readonly notesService = inject(NotesService);
+  private readonly classroomsService = inject(ClassroomsService);
+  private readonly destroyRef = inject(DestroyRef);
 
   role = this.auth.role;
   roleEnum = roleEnum;
@@ -67,14 +77,12 @@ export class AdicionarAnotacoes implements AfterViewInit {
 
   modalMensagem = signal('');
 
-  @ViewChild('modalRef') modalElement!: ElementRef;
+  @ViewChild('modalRef') private modalElement?: ElementRef<HTMLElement>;
   @ViewChild(FormAdicionarAnotacaoComponent) private formulario?: FormAdicionarAnotacaoComponent;
-  private modalInstance: any;
+  private modalInstance: BootstrapModalLike | null = null;
 
-  ngAfterViewInit() {
-    if (typeof bootstrap !== 'undefined' && this.modalElement?.nativeElement) {
-      this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
-    }
+  ngAfterViewInit(): void {
+    this.modalInstance = createBootstrapModal(this.modalElement?.nativeElement ?? null);
   }
 
   constructor() {
@@ -83,7 +91,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
 
       if (!role) return;
 
-      // RESPONSIBLE
+      // RESPONSABLE
       if (role === roleEnum.RESPONSIBLE) {
         this.etapa.set('aluno');
 

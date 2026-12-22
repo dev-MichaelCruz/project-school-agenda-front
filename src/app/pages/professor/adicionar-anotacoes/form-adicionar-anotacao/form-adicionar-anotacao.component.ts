@@ -1,11 +1,11 @@
 import {
   Component,
+  input,
   output,
   signal,
   inject,
-  input,
   ViewChild,
-  ElementRef
+  ElementRef,
 } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
@@ -16,8 +16,15 @@ import {
   ReactiveFormsModule,
   FormBuilder,
   Validators,
-  FormGroupDirective
+  FormGroupDirective,
 } from '@angular/forms';
+
+/** Dados emitidos pelo formulário de nova anotação. */
+export interface AnotacaoFormData {
+  texto: string;
+  privado: boolean;
+  imagem: File | null;
+}
 
 @Component({
   selector: 'app-form-adicionar-anotacao',
@@ -32,25 +39,21 @@ export class FormAdicionarAnotacaoComponent {
 
   mostrarPrivado = input(true);
 
-  salvar = output<{
-    texto: string;
-    privado: boolean;
-    imagem: File | null;
-  }>();
+  salvar = output<AnotacaoFormData>();
 
   voltar = output<void>();
 
-  private fb = inject(FormBuilder);
+  private readonly fb = inject(FormBuilder);
 
   imagemSelecionada = signal<File | null>(null);
   nomeImagem = signal('');
 
-  @ViewChild(FormGroupDirective) private formDirective!: FormGroupDirective;
-  @ViewChild('fileInput') private fileInput!: ElementRef<HTMLInputElement>;
+  @ViewChild(FormGroupDirective) private formDirective?: FormGroupDirective;
+  @ViewChild('fileInput') private fileInput?: ElementRef<HTMLInputElement>;
 
   form = this.fb.nonNullable.group({
     texto: ['', Validators.required],
-    privado: [false]
+    privado: [false],
   });
 
   abrirSeletor(input: HTMLInputElement): void {
@@ -58,7 +61,6 @@ export class FormAdicionarAnotacaoComponent {
   }
 
   onFileSelected(event: Event): void {
-
     const input = event.target as HTMLInputElement;
 
     if (!input.files?.length) return;
@@ -70,30 +72,28 @@ export class FormAdicionarAnotacaoComponent {
   }
 
   enviar(): void {
-
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
     }
 
-    this.salvar.emit({
-      texto: this.form.getRawValue().texto,
-      privado: this.mostrarPrivado()
-        ? this.form.getRawValue().privado
-        : false,
-      imagem: this.imagemSelecionada()
-    });
+    const { texto, privado } = this.form.getRawValue();
 
+    this.salvar.emit({
+      texto,
+      privado: this.mostrarPrivado() ? privado : false,
+      imagem: this.imagemSelecionada(),
+    });
   }
 
   limpar(): void {
-    this.formDirective.resetForm({
-      texto: '',
-      privado: false
-    });
+    this.formDirective?.resetForm({ texto: '', privado: false });
 
     this.imagemSelecionada.set(null);
     this.nomeImagem.set('');
-    this.fileInput.nativeElement.value = '';
+
+    if (this.fileInput) {
+      this.fileInput.nativeElement.value = '';
+    }
   }
 }
