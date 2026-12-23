@@ -2,8 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, map, tap } from 'rxjs';
 import { api_service } from '../base-url';
-import { Classroom, ClassroomDTO, ClassroomsResponseDTO, StudentsByClassroomResponseDTO } from '../../models/classrooms.dto';
-import { Student, StudentDTO } from '../../models/students.dto';
+import { Classroom, ClassroomDTO, ClassroomsResponseDTO } from '../../models/classrooms.dto';
 
 @Injectable({ providedIn: 'root' })
 export class ClassroomsService {
@@ -11,7 +10,7 @@ export class ClassroomsService {
   private readonly baseUrl = api_service;
 
   /** Estado compartilhado em signals: o cache é sincronizado entre consumidores. */
-  private readonly _classrooms = signal<ReadonlyArray<Classroom>>([]);
+  private readonly _classrooms = signal<readonly Classroom[]>([]);
   private readonly _classroomsLoaded = signal(false);
 
   readonly classrooms = this._classrooms.asReadonly();
@@ -40,13 +39,6 @@ export class ClassroomsService {
     );
   }
 
-  /** Alunos vinculados a uma turma, buscados pelo id da turma. */
-  getStudentsByClassroom(classroomId: number): Observable<Student[]> {
-    return this.http.get<StudentsByClassroomResponseDTO>(`${this.baseUrl}/classrooms/${classroomId}/students`).pipe(
-      map((res) => res.students.map((dto) => this.toStudent(dto))),
-    );
-  }
-
   create(nome: string): Observable<ClassroomDTO> {
     return this.http.post<ClassroomDTO>(`${this.baseUrl}/director/classrooms`, { name: nome });
   }
@@ -57,7 +49,7 @@ export class ClassroomsService {
     );
   }
 
-  private setClassrooms(classrooms: ReadonlyArray<Classroom>): void {
+  private setClassrooms(classrooms: readonly Classroom[]): void {
     this._classrooms.set(classrooms);
     this._classroomsLoaded.set(true);
   }
@@ -69,10 +61,5 @@ export class ClassroomsService {
 
   private toClassrooms(res: ClassroomsResponseDTO): Classroom[] {
     return res.classrooms.map((dto) => this.toClassroom(dto));
-  }
-
-  /** Ponto único de conversão de StudentDTO → model do app. */
-  private toStudent(dto: StudentDTO): Student {
-    return { id: dto.id, name: dto.name, gender: dto.gender === 'MALE' ? 'M' : 'F' };
   }
 }

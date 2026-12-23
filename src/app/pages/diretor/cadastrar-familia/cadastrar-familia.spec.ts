@@ -2,19 +2,14 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { FormBuilder } from '@angular/forms';
 
 import { CadastrarFamilia } from './cadastrar-familia';
-import { FamilyService } from '../../../services/family/family.service';
-import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 import { api_service } from '../../../services/base-url';
 
 describe('CadastrarFamilia', () => {
   let component: CadastrarFamilia;
   let fixture: ComponentFixture<CadastrarFamilia>;
   let httpMock: HttpTestingController;
-  let familyService: FamilyService;
-  let classroomsService: ClassroomsService;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -26,8 +21,6 @@ describe('CadastrarFamilia', () => {
     fixture = TestBed.createComponent(CadastrarFamilia);
     component = fixture.componentInstance;
     httpMock = TestBed.inject(HttpTestingController);
-    familyService = TestBed.inject(FamilyService);
-    classroomsService = TestBed.inject(ClassroomsService);
   });
 
   afterEach(() => {
@@ -204,19 +197,16 @@ describe('CadastrarFamilia', () => {
   it('should extract error message from various error formats', () => {
     // Test string error
     const stringError = { error: 'Erro simples' };
-    // @ts-ignore - accessing private method for testing
     const result1 = component['extractErrorMessage'](stringError, 'fallback');
     expect(result1).toBe('Erro simples');
 
     // Test object with message
     const objectError = { error: { message: 'Erro com mensagem' } };
-    // @ts-ignore
     const result2 = component['extractErrorMessage'](objectError, 'fallback');
     expect(result2).toBe('Erro com mensagem');
 
     // Test fallback
     const unknownError = {};
-    // @ts-ignore
     const result3 = component['extractErrorMessage'](unknownError, 'fallback');
     expect(result3).toBe('fallback');
   });

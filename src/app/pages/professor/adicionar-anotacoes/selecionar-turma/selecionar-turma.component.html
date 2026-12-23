@@ -1,12 +1,12 @@
-ï»¿<header class="page-header">
+<header class="page-header">
 <h2>
-  Gerenciar anotaÃ§Ãµes
+  Gerenciar anotações
   <small class="text-muted">
     / Selecione a sala
   </small>
 </h2>
 
-<app-list-toolbar label="Buscar turma" [query]="busca()" (search)="busca.set($event)" (refresh)="atualizar.emit()" />
+<app-list-toolbar label="Buscar turma" [query]="busca()" (queryChange)="busca.set($event)" (refreshList)="atualizar.emit()" />
 </header>
 
 <p class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{{ turmasFiltradas().length }} turmas encontradas.</p>

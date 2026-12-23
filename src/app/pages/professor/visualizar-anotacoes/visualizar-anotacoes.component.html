@@ -43,8 +43,8 @@
           <app-list-toolbar
             label="Buscar anotação por data, autor ou texto"
             [query]="busca()"
-            (search)="busca.set($event)"
-            (refresh)="atualizarAnotacoes()" />
+            (queryChange)="busca.set($event)"
+            (refreshList)="atualizarAnotacoes()" />
         </header>
 
         <div class="grid-anotacoes mt-4">

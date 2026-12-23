@@ -20,7 +20,7 @@ import { AnotacoesViewComponent } from './anotacoes-view/anotacoes-view.componen
 import { SelecionarAlunoComponent } from '../adicionar-anotacoes/selecionar-aluno/selecionar-aluno.component';
 import { SelecionarTurmaComponent } from '../adicionar-anotacoes/selecionar-turma/selecionar-turma.component';
 
-import { AuthService } from '../../../services/auth-service';
+import { AuthService } from '../../../services/auth.service';
 import { roleEnum } from '../../../types/role';
 
 import { NotesService } from '../../../services/notes/notes.service';
@@ -28,23 +28,14 @@ import { StudentsService } from '../../../services/students/students.service';
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
 import { Note } from '../../../models/notes.dto';
-import { NoteDTO } from '../../../models/notes.dto';
 import { Classroom } from '../../../models/classrooms.dto';
 import { SelectableAluno } from '../../../models/selectable';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
-
-declare var bootstrap: any;
-
-interface BootstrapModalLike {
-  show(): void;
-  hide(): void;
-}
-
-/** Cria a instância do modal Bootstrap, se o script estiver carregado. */
-function createBootstrapModal(element: HTMLElement | null): BootstrapModalLike | null {
-  return typeof bootstrap !== 'undefined' && element ? new bootstrap.Modal(element) : null;
-}
+import {
+  BootstrapModalLike,
+  createBootstrapModal,
+} from '../../../utils/bootstrap-modal';
 
 @Component({
   selector: 'app-visualizar-anotacoes',
@@ -134,7 +125,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
         this.studentsService
           .myStudents()
           .pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({ error: () => {} });
+          .subscribe();
       }
 
       // TEACHER
@@ -142,7 +133,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
         this.classroomsService
           .myClassrooms()
           .pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({ error: (err) => console.error(err) });
+          .subscribe();
       }
     });
 
@@ -192,8 +183,8 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
     this.alunoSelecionado.set(null);
     this.busca.set('');
 
-    this.classroomsService
-      .getClassroomsByStudent(turma.id)
+    this.studentsService
+      .getByClassroom(turma.id)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {
@@ -201,7 +192,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
           this.etapa.set('aluno');
           focusMainHeading();
         },
-        error: (err) => console.error(err),
+        error: () => this.abrirModal('Erro', 'Não foi possível carregar os alunos da turma.'),
       });
   }
 
@@ -224,7 +215,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
     const turma = this.turmaSelecionada();
     const request = this.role() === roleEnum.RESPONSIBLE
       ? this.studentsService.myStudents()
-      : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
+      : turma ? this.studentsService.getByClassroom(turma.id) : null;
 
     request?.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       error: () => this.abrirModal('Erro', 'Não foi possível atualizar os alunos.'),
@@ -315,9 +306,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
           );
         },
 
-        error: (err) => {
-
-          console.error(err);
+        error: () => {
 
           this.abrirModal(
             'Erro',

@@ -4,14 +4,13 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 
 import { GerenciarTurmas } from './gerenciar-turmas';
-import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
+import { Classroom } from '../../../models/classrooms.dto';
 import { api_service } from '../../../services/base-url';
 
 describe('GerenciarTurmas', () => {
   let component: GerenciarTurmas;
   let fixture: ComponentFixture<GerenciarTurmas>;
   let httpMock: HttpTestingController;
-  let classroomsService: ClassroomsService;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -23,7 +22,6 @@ describe('GerenciarTurmas', () => {
     fixture = TestBed.createComponent(GerenciarTurmas);
     component = fixture.componentInstance;
     httpMock = TestBed.inject(HttpTestingController);
-    classroomsService = TestBed.inject(ClassroomsService);
   });
 
   afterEach(() => {
@@ -136,16 +134,15 @@ describe('GerenciarTurmas', () => {
   });
 
   it('should open delete modal when clicking delete button', () => {
-    const mockTurma = { id: 1, name: 'Turma A' };
-    
-    component.abrirModalExcluir(mockTurma as any);
+    const mockTurma: Classroom = { id: 1, name: 'Turma A' };
+    component.abrirModalExcluir(mockTurma);
 
     expect(component.turmaSelecionada()).toEqual(mockTurma);
   });
 
   it('should delete classroom successfully', () => {
-    const mockTurma = { id: 1, name: 'Turma A' };
-    component.turmaSelecionada.set(mockTurma as any);
+    const mockTurma: Classroom = { id: 1, name: 'Turma A' };
+    component.turmaSelecionada.set(mockTurma);
 
     component.confirmarExclusao();
 
@@ -158,8 +155,8 @@ describe('GerenciarTurmas', () => {
   });
 
   it('should handle error when deleting classroom fails', () => {
-    const mockTurma = { id: 1, name: 'Turma A' };
-    component.turmaSelecionada.set(mockTurma as any);
+    const mockTurma: Classroom = { id: 1, name: 'Turma A' };
+    component.turmaSelecionada.set(mockTurma);
 
     component.confirmarExclusao();
 

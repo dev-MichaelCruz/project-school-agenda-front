@@ -3,9 +3,7 @@ import {
   effect,
   inject,
   signal,
-  ElementRef,
   ViewChild,
-  AfterViewInit,
   DestroyRef,
 } from '@angular/core';
 
@@ -15,32 +13,22 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { SelecionarTurmaComponent } from './selecionar-turma/selecionar-turma.component';
 import { SelecionarAlunoComponent } from './selecionar-aluno/selecionar-aluno.component';
-import { FormAdicionarAnotacaoComponent } from './form-adicionar-anotacao/form-adicionar-anotacao.component';
+import {
+  AnotacaoFormData,
+  FormAdicionarAnotacaoComponent,
+} from './form-adicionar-anotacao/form-adicionar-anotacao.component';
 
-import { AuthService } from '../../../services/auth-service';
+import { AuthService } from '../../../services/auth.service';
 import { roleEnum } from '../../../types/role';
 
 import { StudentsService } from '../../../services/students/students.service';
 import { NotesService } from '../../../services/notes/notes.service';
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
-import { Student } from '../../../models/students.dto';
 import { Classroom } from '../../../models/classrooms.dto';
 import { SelectableAluno } from '../../../models/selectable';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
-
-declare var bootstrap: any;
-
-interface BootstrapModalLike {
-  show(): void;
-  hide(): void;
-}
-
-/** Cria a instância do modal Bootstrap, se o script estiver carregado. */
-function createBootstrapModal(element: HTMLElement | null): BootstrapModalLike | null {
-  return typeof bootstrap !== 'undefined' && element ? new bootstrap.Modal(element) : null;
-}
 
 @Component({
   selector: 'app-adicionar-anotacoes',
@@ -54,7 +42,7 @@ function createBootstrapModal(element: HTMLElement | null): BootstrapModalLike |
   ],
   templateUrl: './adicionar-anotacoes.html',
 })
-export class AdicionarAnotacoes implements AfterViewInit {
+export class AdicionarAnotacoes {
   private readonly auth = inject(AuthService);
   private readonly studentsService = inject(StudentsService);
   private readonly notesService = inject(NotesService);
@@ -77,13 +65,12 @@ export class AdicionarAnotacoes implements AfterViewInit {
 
   modalMensagem = signal('');
 
-  @ViewChild('modalRef') private modalElement?: ElementRef<HTMLElement>;
-  @ViewChild(FormAdicionarAnotacaoComponent) private formulario?: FormAdicionarAnotacaoComponent;
-  private modalInstance: BootstrapModalLike | null = null;
+  modalAberto = signal(false);
 
-  ngAfterViewInit(): void {
-    this.modalInstance = createBootstrapModal(this.modalElement?.nativeElement ?? null);
-  }
+  /** Controla o aviso modal: a presença da classe `show` exibe e bloqueia o fundo. */
+  modalClass = signal('modal fade');
+
+  @ViewChild(FormAdicionarAnotacaoComponent) private formulario?: FormAdicionarAnotacaoComponent;
 
   constructor() {
     effect(() => {
@@ -97,20 +84,14 @@ export class AdicionarAnotacoes implements AfterViewInit {
 
         this.studentsService.myStudents().pipe(
           takeUntilDestroyed(this.destroyRef),
-        ).subscribe({
-          error: () => {},
-        });
+        ).subscribe();
       }
 
       // TEACHER → BUSCAR TURMAS
       if (role === roleEnum.TEACHER) {
         this.classroomsService.myClassrooms().pipe(
           takeUntilDestroyed(this.destroyRef),
-        ).subscribe({
-          error: (err) => {
-            console.error(err);
-          },
-        });
+        ).subscribe();
       }
     });
   }
@@ -119,7 +100,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
     this.turmaSelecionada.set(turma);
     this.alunoSelecionado.set(null);
 
-    this.classroomsService.getClassroomsByStudent(turma.id).pipe(
+    this.studentsService.getByClassroom(turma.id).pipe(
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: () => {
@@ -127,8 +108,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
         this.etapa.set('aluno');
         focusMainHeading();
       },
-      error: (err) => {
-        console.error(err);
+      error: () => {
         this.abrirModal('Erro ao carregar alunos da turma');
       },
     });
@@ -146,7 +126,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
     const turma = this.turmaSelecionada();
     const request = this.role() === roleEnum.RESPONSIBLE
       ? this.studentsService.myStudents()
-      : turma ? this.classroomsService.getClassroomsByStudent(turma.id) : null;
+      : turma ? this.studentsService.getByClassroom(turma.id) : null;
 
     request?.pipe(
       takeUntilDestroyed(this.destroyRef),
@@ -172,7 +152,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
     focusMainHeading();
   }
 
-  salvarAnotacao(dados: any): void {
+  salvarAnotacao(dados: AnotacaoFormData): void {
     const aluno = this.alunoSelecionado();
     const role = this.role();
 
@@ -195,8 +175,7 @@ export class AdicionarAnotacoes implements AfterViewInit {
 
           // this.etapa.set(role === roleEnum.RESPONSIBLE ? 'aluno' : 'turma');
         },
-        error: (err) => {
-          console.error(err);
+        error: () => {
           this.abrirModal('Erro ao salvar anotação');
         },
       });
@@ -204,10 +183,14 @@ export class AdicionarAnotacoes implements AfterViewInit {
 
   abrirModal(mensagem: string): void {
     this.modalMensagem.set(mensagem);
-    this.modalInstance?.show();
+    this.modalAberto.set(true);
+    this.modalClass.set('modal fade show');
+    document.body.classList.add('modal-open');
   }
 
   fecharModal(): void {
-    this.modalInstance?.hide();
+    this.modalAberto.set(false);
+    this.modalClass.set('modal fade');
+    document.body.classList.remove('modal-open');
   }
 }

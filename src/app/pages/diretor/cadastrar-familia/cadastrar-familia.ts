@@ -1,6 +1,7 @@
 import { Component, inject, ViewChild, ElementRef, AfterViewInit, OnInit, DestroyRef, signal } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 
 import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 
@@ -12,13 +13,14 @@ import { ChildDTO, FamilyDTO } from '../../../models/family.dto';
 
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
-import { Classroom } from '../../../models/classrooms.dto';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusElement } from '../../../utils/focus-management';
-
-declare const bootstrap: any;
+import {
+  BootstrapModalLike,
+  createBootstrapModal,
+} from '../../../utils/bootstrap-modal';
 
 interface CadastrarFamiliaFormValue {
   name: string | null;
@@ -49,7 +51,7 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
   @ViewChild('statusModal')
   readonly modalElement!: ElementRef<HTMLElement>;
 
-  private modalInstance: any;
+  private modalInstance: BootstrapModalLike | null = null;
 
   modalTitle = signal('');
 
@@ -81,9 +83,7 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
   }
 
   ngAfterViewInit(): void {
-    if (typeof bootstrap !== 'undefined' && this.modalElement?.nativeElement) {
-      this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
-    }
+    this.modalInstance = createBootstrapModal(this.modalElement?.nativeElement ?? null);
   }
 
   get children(): FormArray {
@@ -170,11 +170,14 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
   }
 
   private extractErrorMessage(error: unknown, fallback: string): string {
-    const err = error as any;
-    if (typeof err?.error === 'string') return err.error;
-    if (err?.error?.message) return err.error.message;
-    if (err?.error?.error) return err.error.error;
-    if (Array.isArray(err?.error?.errors)) return err.error.errors.join(', ');
+    const body = (error as HttpErrorResponse | null)?.error as unknown;
+    if (typeof body === 'string') return body;
+    if (typeof body === 'object' && body !== null) {
+      const record = body as Record<string, unknown>;
+      if (typeof record['message'] === 'string') return record['message'];
+      if (typeof record['error'] === 'string') return record['error'];
+      if (Array.isArray(record['errors'])) return record['errors'].join(', ');
+    }
     return fallback;
   }
 

@@ -8,17 +8,16 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
-import { Classroom } from '../../../models/classrooms.dto';
-
-
 import { TeacherDTO } from '../../../models/teacher.dto';
 import { TeachersService } from '../../../services/teachers/teachers.service';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusElement } from '../../../utils/focus-management';
-
-declare var bootstrap: any;
+import {
+  BootstrapModalLike,
+  createBootstrapModal,
+} from '../../../utils/bootstrap-modal';
 
 @Component({
   selector: 'app-cadastrar-professor',
@@ -39,7 +38,7 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
   @ViewChild('statusModal')
   readonly modalElement!: ElementRef<HTMLElement>;
 
-  private modalInstance: any;
+  private modalInstance: BootstrapModalLike | null = null;
 
   readonly modalTitle = signal('');
 
@@ -64,18 +63,14 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
     this.classroomsService.getAll().pipe(
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      error: (err) => {
-        console.error(err);
-
+      error: () => {
         this.openModal('Erro', 'Não foi possível carregar as turmas.');
       },
     });
   }
 
   ngAfterViewInit(): void {
-    if (typeof bootstrap !== 'undefined' && this.modalElement?.nativeElement) {
-      this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
-    }
+    this.modalInstance = createBootstrapModal(this.modalElement?.nativeElement ?? null);
   }
 
   get classrooms(): FormArray {
@@ -143,8 +138,6 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
       },
 
       error: (error) => {
-        console.error(error);
-
         let message = 'Erro desconhecido ao cadastrar professor.';
 
         if (typeof error?.error === 'string') {

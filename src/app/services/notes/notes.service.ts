@@ -13,7 +13,7 @@ export class NotesService {
   private readonly baseUrl = api_service;
 
   /** Shared state via signals: the cache is synchronized between consumers. */
-  private readonly _notes = signal<ReadonlyArray<Note>>([]);
+  private readonly _notes = signal<readonly Note[]>([]);
 
   readonly notes = this._notes.asReadonly();
 

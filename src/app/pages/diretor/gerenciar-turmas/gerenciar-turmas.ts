@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 
 import { Component, DestroyRef, inject, OnInit, signal, ViewChild, ElementRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -14,8 +15,10 @@ import { ClassroomsService } from '../../../services/classrooms/classrooms.servi
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
 import { AccessibleModal } from '../../../directives/accessible-modal';
-
-declare var bootstrap: any;
+import {
+  BootstrapModalLike,
+  createBootstrapModal,
+} from '../../../utils/bootstrap-modal';
 
 @Component({
   selector: 'app-gerenciar-turmas',
@@ -47,8 +50,8 @@ export class GerenciarTurmas implements OnInit {
   @ViewChild('modalMensagemTurma')
   private modalMensagemElement!: ElementRef<HTMLElement>;
 
-  private modalExcluirInstance: any;
-  private modalMensagemInstance: any;
+  private modalExcluirInstance: BootstrapModalLike | null = null;
+  private modalMensagemInstance: BootstrapModalLike | null = null;
 
   form = this.fb.group({
     turma: ['', Validators.required],
@@ -72,7 +75,7 @@ export class GerenciarTurmas implements OnInit {
         this.estadoDados.set('loaded');
       },
 
-      error: (err) => {
+      error: (err: unknown) => {
         this.estadoDados.set(err instanceof TimeoutError ? 'timeout' : 'error');
       },
     });
@@ -101,16 +104,8 @@ export class GerenciarTurmas implements OnInit {
         this.abrirModalMensagem('Turma cadastrada com sucesso.');
       },
 
-      error: (error) => {
-        console.error(error);
-
-        let mensagem = 'Erro ao cadastrar turma.';
-
-        if (typeof error?.error === 'string') {
-          mensagem = error.error;
-        }
-
-        this.abrirModalMensagem(mensagem);
+      error: (error: unknown) => {
+        this.abrirModalMensagem(extractErrorMessage(error, 'Erro ao cadastrar turma.'));
       },
     });
   }
@@ -120,11 +115,9 @@ export class GerenciarTurmas implements OnInit {
 
     if (!this.modalExcluirElement?.nativeElement) return;
 
-    if (!this.modalExcluirInstance) {
-      this.modalExcluirInstance = new bootstrap.Modal(this.modalExcluirElement.nativeElement);
-    }
+    this.modalExcluirInstance ??= createBootstrapModal(this.modalExcluirElement.nativeElement);
 
-    this.modalExcluirInstance.show();
+    this.modalExcluirInstance?.show();
   }
 
   confirmarExclusao(): void {
@@ -141,16 +134,10 @@ export class GerenciarTurmas implements OnInit {
         this.abrirModalMensagem('Turma deletada com sucesso.');
       },
 
-      error: (error) => {
-        let mensagem = 'Erro ao deletar turma.';
-
-        if (typeof error?.error === 'string') {
-          mensagem = error.error;
-        }
-
+      error: (error: unknown) => {
         this.fecharModalExcluir();
 
-        this.abrirModalMensagem(mensagem);
+        this.abrirModalMensagem(extractErrorMessage(error, 'Erro ao deletar turma.'));
       },
     });
   }
@@ -166,10 +153,15 @@ export class GerenciarTurmas implements OnInit {
 
     if (!this.modalMensagemElement?.nativeElement) return;
 
-    if (!this.modalMensagemInstance) {
-      this.modalMensagemInstance = new bootstrap.Modal(this.modalMensagemElement.nativeElement);
-    }
+    this.modalMensagemInstance ??= createBootstrapModal(this.modalMensagemElement.nativeElement);
 
-    this.modalMensagemInstance.show();
+    this.modalMensagemInstance?.show();
   }
+}
+
+function extractErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof HttpErrorResponse && typeof error.error === 'string') {
+    return error.error;
+  }
+  return fallback;
 }

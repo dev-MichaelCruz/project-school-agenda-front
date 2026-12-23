@@ -1,10 +1,10 @@
-﻿import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 
 import { AdicionarAnotacoes } from './adicionar-anotacoes';
-import { AuthService } from '../../../services/auth-service';
+import { AuthService } from '../../../services/auth.service';
 import { roleEnum } from '../../../types/role';
 import { api_service } from '../../../services/base-url';
 
@@ -38,15 +38,15 @@ describe('AdicionarAnotacoes', () => {
     expect(component).toBeTruthy();
   });
 
-  it('deve iniciar na etapa de seleÃ§Ã£o de turma', () => {
+  it('deve iniciar na etapa de seleção de turma', () => {
     fixture.detectChanges();
     expect(component.etapa()).toBe('turma');
     expect(component.turmaSelecionada()).toBeNull();
     expect(component.alunoSelecionado()).toBeNull();
   });
 
-  it('deve carregar as turmas quando o papel Ã© professor', () => {
-    authService.login('a@b.com', 'senha').subscribe({ error: () => {} });
+  it('deve carregar as turmas quando o papel é professor', () => {
+    authService.login('a@b.com', 'senha').subscribe();
 
     const req = httpMock.expectOne(`${api_service}/auth/login`);
     req.flush({ token: 'jwt', role: roleEnum.TEACHER });
@@ -60,14 +60,14 @@ describe('AdicionarAnotacoes', () => {
     expect(component.turmas().length).toBe(1);
   });
 
-  it('deve pular a seleÃ§Ã£o de turma quando o papel Ã© responsÃ¡vel', () => {
-    authService.login('a@b.com', 'senha').subscribe({ error: () => {} });
+  it('deve pular a seleção de turma quando o papel é responsável', () => {
+    authService.login('a@b.com', 'senha').subscribe();
 
     const req = httpMock.expectOne(`${api_service}/auth/login`);
     req.flush({ token: 'jwt', role: roleEnum.RESPONSIBLE });
     fixture.detectChanges();
 
-    // ResponsÃ¡vel nÃ£o escolhe turma: vai direto para os prÃ³prios alunos.
+    // Responsável não escolhe turma: vai direto para os próprios alunos.
     expect(component.etapa()).toBe('aluno');
 
     const alunosReq = httpMock.expectOne(`${api_service}/students/my/responsible`);
@@ -75,37 +75,37 @@ describe('AdicionarAnotacoes', () => {
     alunosReq.flush([]);
   });
 
-  it('deve avanÃ§ar para a etapa de aluno ao selecionar uma turma', () => {
+  it('deve avançar para a etapa de aluno ao selecionar uma turma', () => {
     fixture.detectChanges();
 
     component.selecionarTurma({ id: 1, name: 'Turma A' });
     fixture.detectChanges();
 
-    const req = httpMock.expectOne(`${api_service}/classrooms/1`);
+    const req = httpMock.expectOne(`${api_service}/classrooms/1/students`);
     expect(req.request.method).toBe('GET');
-    req.flush({ teacherId: 1, teacherName: 'Prof', classrooms: [] });
+    req.flush({ students: [] });
     fixture.detectChanges();
 
     expect(component.turmaSelecionada()).toEqual({ id: 1, name: 'Turma A' });
     expect(component.etapa()).toBe('aluno');
   });
 
-  it('deve voltar para a etapa de turma quando o papel Ã© professor', () => {
+  it('deve voltar para a etapa de turma quando o papel é professor', () => {
     fixture.detectChanges();
 
     component.selecionarTurma({ id: 1, name: 'Turma A' });
 
-    const req = httpMock.expectOne(`${api_service}/classrooms/1`);
-    req.flush({ teacherId: 1, teacherName: 'Prof', classrooms: [] });
+    const req = httpMock.expectOne(`${api_service}/classrooms/1/students`);
+    req.flush({ students: [] });
 
     component.voltarTurma();
     expect(component.etapa()).toBe('turma');
   });
 
-  it('nÃ£o deve permitir voltar para a etapa de turma quando o papel Ã© responsÃ¡vel', () => {
+  it('não deve permitir voltar para a etapa de turma quando o papel é responsável', () => {
     fixture.detectChanges();
 
-    authService.login('a@b.com', 'senha').subscribe({ error: () => {} });
+    authService.login('a@b.com', 'senha').subscribe();
 
     const req = httpMock.expectOne(`${api_service}/auth/login`);
     req.flush({ token: 'jwt', role: roleEnum.RESPONSIBLE });
@@ -117,7 +117,7 @@ describe('AdicionarAnotacoes', () => {
     httpMock.expectOne(`${api_service}/students/my/responsible`).flush([]);
   });
 
-  it('deve avanÃ§ar para a etapa do formulÃ¡rio ao selecionar um aluno', () => {
+  it('deve avançar para a etapa do formulário ao selecionar um aluno', () => {
     fixture.detectChanges();
 
     component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
@@ -127,37 +127,37 @@ describe('AdicionarAnotacoes', () => {
     expect(component.etapa()).toBe('form');
   });
 
-  it('deve salvar uma anotaÃ§Ã£o nÃ£o privada quando o papel Ã© professor', () => {
+  it('deve salvar uma anotação não privada quando o papel é professor', () => {
     fixture.detectChanges();
 
-    authService.login('a@b.com', 'senha').subscribe({ error: () => {} });
+    authService.login('a@b.com', 'senha').subscribe();
 
     const loginReq = httpMock.expectOne(`${api_service}/auth/login`);
     loginReq.flush({ token: 'jwt', role: roleEnum.TEACHER });
 
     component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
 
-    component.salvarAnotacao({ texto: 'Ã“timo desempenho', privado: false, imagem: null });
+    component.salvarAnotacao({ texto: 'Ótimo desempenho', privado: false, imagem: null });
 
     const req = httpMock.expectOne(`${api_service}/notes`);
     expect(req.request.method).toBe('POST');
     expect(req.request.body.get('studentId')).toBe('7');
-    expect(req.request.body.get('content')).toBe('Ã“timo desempenho');
+    expect(req.request.body.get('content')).toBe('Ótimo desempenho');
     expect(req.request.body.get('visibleToResponsible')).toBe('true');
     req.flush(null);
   });
 
-  it('deve forÃ§ar visibilidade para o responsÃ¡vel ao salvar com papel de responsÃ¡vel', () => {
+  it('deve forçar visibilidade para o responsável ao salvar com papel de responsável', () => {
     fixture.detectChanges();
 
-    authService.login('a@b.com', 'senha').subscribe({ error: () => {} });
+    authService.login('a@b.com', 'senha').subscribe();
 
     const loginReq = httpMock.expectOne(`${api_service}/auth/login`);
     loginReq.flush({ token: 'jwt', role: roleEnum.RESPONSIBLE });
 
     component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
 
-    // ResponsÃ¡vel tenta marcar como privado: deve virar pÃºblico para o professor.
+    // Responsável tenta marcar como privado: deve virar público para o professor.
     component.salvarAnotacao({ texto: 'Nota', privado: true, imagem: null });
 
     const req = httpMock.expectOne(`${api_service}/notes`);
@@ -165,7 +165,7 @@ describe('AdicionarAnotacoes', () => {
     req.flush(null);
   });
 
-  it('nÃ£o deve salvar nada quando nÃ£o hÃ¡ aluno selecionado', () => {
+  it('não deve salvar nada quando não há aluno selecionado', () => {
     fixture.detectChanges();
     component.salvarAnotacao({ texto: 'Nota', privado: false, imagem: null });
     httpMock.expectNone(`${api_service}/notes`);

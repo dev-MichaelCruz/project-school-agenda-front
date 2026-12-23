@@ -5,8 +5,8 @@
       label="Buscar professor"
       [query]="busca"
       [loading]="estadoDados() === 'loading'"
-      (search)="busca = $event"
-      (refresh)="carregarProfessores()" />
+      (queryChange)="busca = $event"
+      (refreshList)="carregarProfessores()" />
   </header>
 
   <!-- TOAST -->

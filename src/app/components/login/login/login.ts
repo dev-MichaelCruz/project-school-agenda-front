@@ -5,7 +5,7 @@ import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 
 import { Router } from '@angular/router';
-import { AuthService } from '../../../services/auth-service';
+import { AuthService } from '../../../services/auth.service';
 import { roleEnum } from '../../../types/role';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
@@ -51,8 +51,7 @@ export class Login {
           this.router.navigate(['/']);
         }
       },
-      error: (err) => {
-        console.error(err);
+      error: () => {
         this.error.set('Email ou senha inválidos');
       },
     });

@@ -33,14 +33,24 @@
 
 </div>
 
+@if (modalClass().includes('show')) {
+  <div
+    class="modal-backdrop fade show"
+    role="presentation"
+    (click)="fecharModal()"
+    (keydown.enter)="fecharModal()"
+  ></div>
+}
+
 <div
   appAccessibleModal
-  class="modal fade"
+  [aberto]="modalAberto()"
+  [class]="modalClass()"
   tabindex="-1"
-  aria-hidden="true"
+  aria-modal="true"
+  role="dialog"
   aria-labelledby="create-note-message-title"
   aria-describedby="create-note-message-description"
-  #modalRef
 >
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content">

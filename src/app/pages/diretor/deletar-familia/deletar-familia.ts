@@ -13,8 +13,10 @@ import { FamilyService } from '../../../services/family/family.service';
 import { FamilyResponseDTO } from '../../../models/family.dto';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
-
-declare const bootstrap: any;
+import {
+  BootstrapModalLike,
+  createBootstrapModal,
+} from '../../../utils/bootstrap-modal';
 
 @Component({
   selector: 'app-deletar-familia',
@@ -47,7 +49,7 @@ export class DeletarFamilia implements OnInit {
   @ViewChild('modalDeleteFamilia')
   private modalElement!: ElementRef<HTMLElement>;
 
-  private modalInstance: any;
+  private modalInstance: BootstrapModalLike | null = null;
 
   fecharMensagem(): void {
     this.toastVisivel = false;
@@ -72,7 +74,7 @@ export class DeletarFamilia implements OnInit {
         this.estadoDados.set('loaded');
       },
 
-      error: (err) => {
+      error: (err: unknown) => {
         this.estadoDados.set(err instanceof TimeoutError ? 'timeout' : 'error');
       },
     });
@@ -84,11 +86,9 @@ export class DeletarFamilia implements OnInit {
 
     if (!this.modalElement?.nativeElement) return;
 
-    if (!this.modalInstance) {
-      this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
-    }
+    this.modalInstance ??= createBootstrapModal(this.modalElement.nativeElement);
 
-    this.modalInstance.show();
+    this.modalInstance?.show();
   }
 
   confirmarDelete(): void {
@@ -112,7 +112,7 @@ export class DeletarFamilia implements OnInit {
 
       },
 
-      error: (err) => {
+      error: () => {
         this.erroExclusao.set('Não foi possível excluir a família. Tente novamente.');
       },
     });

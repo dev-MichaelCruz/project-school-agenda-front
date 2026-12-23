@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, map, tap } from 'rxjs';
 import { Student, StudentDTO } from '../../models/students.dto';
+import { StudentsByClassroomResponseDTO } from '../../models/classrooms.dto';
 import { api_service } from '../base-url';
 
 @Injectable({ providedIn: 'root' })
@@ -10,7 +11,7 @@ export class StudentsService {
   private readonly baseUrl = api_service;
 
   /** Shared state via signals: the cache is synchronized between consumers. */
-  private readonly _students = signal<ReadonlyArray<Student>>([]);
+  private readonly _students = signal<readonly Student[]>([]);
 
   readonly students = this._students.asReadonly();
 
@@ -22,8 +23,18 @@ export class StudentsService {
     );
   }
 
+  /** Alunos vinculados a uma turma, buscados pelo id da turma. */
+  getByClassroom(classroomId: number): Observable<Student[]> {
+    return this.http
+      .get<StudentsByClassroomResponseDTO>(`${this.baseUrl}/classrooms/${classroomId}/students`)
+      .pipe(
+        map((res) => res.students.map((dto) => this.toStudent(dto))),
+        tap((students) => this.setStudents(students)),
+      );
+  }
+
   /** Replaces the content of the students signal. */
-  private setStudents(students: ReadonlyArray<Student>): void {
+  private setStudents(students: readonly Student[]): void {
     this._students.set(students);
   }
 

@@ -4,16 +4,12 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 
 import { CadastrarProfessor } from './cadastrar-professor';
-import { TeachersService } from '../../../services/teachers/teachers.service';
-import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 import { api_service } from '../../../services/base-url';
 
 describe('CadastrarProfessor', () => {
   let component: CadastrarProfessor;
   let fixture: ComponentFixture<CadastrarProfessor>;
   let httpMock: HttpTestingController;
-  let teachersService: TeachersService;
-  let classroomsService: ClassroomsService;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -25,8 +21,6 @@ describe('CadastrarProfessor', () => {
     fixture = TestBed.createComponent(CadastrarProfessor);
     component = fixture.componentInstance;
     httpMock = TestBed.inject(HttpTestingController);
-    teachersService = TestBed.inject(TeachersService);
-    classroomsService = TestBed.inject(ClassroomsService);
   });
 
   afterEach(() => {

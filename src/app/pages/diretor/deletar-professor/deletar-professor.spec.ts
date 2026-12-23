@@ -4,13 +4,21 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 
 import { DeletarProfessor } from './deletar-professor';
-import { TeachersService } from '../../../services/teachers/teachers.service';
+import { TeacherResponseDTO } from '../../../models/teacher.dto';
+
+const mockTeacher = (): TeacherResponseDTO => ({
+  teacherId: 1,
+  userId: 1,
+  name: 'João Silva',
+  email: 'joao@test.com',
+  classrooms: [],
+});
+
 
 describe('DeletarProfessor', () => {
   let component: DeletarProfessor;
   let fixture: ComponentFixture<DeletarProfessor>;
   let httpMock: HttpTestingController;
-  let teachersService: TeachersService;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -22,7 +30,6 @@ describe('DeletarProfessor', () => {
     fixture = TestBed.createComponent(DeletarProfessor);
     component = fixture.componentInstance;
     httpMock = TestBed.inject(HttpTestingController);
-    teachersService = TestBed.inject(TeachersService);
   });
 
   afterEach(() => {
@@ -68,7 +75,7 @@ describe('DeletarProfessor', () => {
   // Filtering logic is tested indirectly through integration tests
 
   it('should open modal when clicking delete button', () => {
-    const mockProfessor = { teacherId: 1, name: 'João Silva', email: 'joao@test.com' } as any;
+    const mockProfessor = mockTeacher();
     
     component.abrirModal(mockProfessor);
 
@@ -77,7 +84,7 @@ describe('DeletarProfessor', () => {
   });
 
   it('should delete teacher successfully', () => {
-    const mockProfessor = { teacherId: 1, name: 'João Silva', email: 'joao@test.com' } as any;
+    const mockProfessor = mockTeacher();
     component.professorSelecionado = mockProfessor;
 
     component.confirmarDelete();
@@ -91,7 +98,7 @@ describe('DeletarProfessor', () => {
   });
 
   it('should handle error when deleting teacher fails', () => {
-    const mockProfessor = { teacherId: 1, name: 'João Silva', email: 'joao@test.com' } as any;
+    const mockProfessor = mockTeacher();
     component.professorSelecionado = mockProfessor;
 
     component.confirmarDelete();

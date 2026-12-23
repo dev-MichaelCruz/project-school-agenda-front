@@ -13,10 +13,10 @@ import { Component, input, output } from '@angular/core';
           [attr.aria-label]="label()"
           [value]="query()"
           [disabled]="loading()"
-          (input)="search.emit($any($event.target).value)"
+          (input)="queryChange.emit($any($event.target).value)"
         />
       </label>
-      <button type="button" [disabled]="loading()" (click)="refresh.emit()">
+      <button type="button" [disabled]="loading()" (click)="refreshList.emit()">
         <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
         <span>Atualizar</span>
       </button>
@@ -28,6 +28,6 @@ export class ListToolbar {
   label = input('Buscar na lista');
   query = input('');
   loading = input(false);
-  search = output<string>();
-  refresh = output<void>();
+  queryChange = output<string>();
+  refreshList = output<void>();
 }

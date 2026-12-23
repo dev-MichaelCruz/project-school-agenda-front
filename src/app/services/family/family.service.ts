@@ -10,7 +10,7 @@ export class FamilyService {
   private readonly baseUrl = api_service;
 
   /** Shared state via signals: the cache is synchronized between consumers. */
-  private readonly _families = signal<ReadonlyArray<FamilyResponseDTO>>([]);
+  private readonly _families = signal<readonly FamilyResponseDTO[]>([]);
   private readonly _familiesLoaded = signal(false);
 
   readonly families = this._families.asReadonly();
@@ -39,7 +39,7 @@ export class FamilyService {
     );
   }
 
-  private setFamilies(families: ReadonlyArray<FamilyResponseDTO>): void {
+  private setFamilies(families: readonly FamilyResponseDTO[]): void {
     this._families.set(families);
     this._familiesLoaded.set(true);
   }

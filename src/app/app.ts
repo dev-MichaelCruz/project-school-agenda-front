@@ -6,7 +6,7 @@ import { filter } from 'rxjs';
 import { focusElement, focusMainHeading } from './utils/focus-management';
 import { Header } from "./components/header/header";
 import { Sidebar } from "./components/sidebar/sidebar";
-import { AuthService } from './services/auth-service';
+import { AuthService } from './services/auth.service';
 
 @Component({
   selector: 'app-root',

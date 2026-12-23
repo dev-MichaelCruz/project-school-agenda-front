@@ -58,4 +58,41 @@ describe('StudentsService', () => {
       req.flush(dtos);
     });
   });
+
+  describe('getByClassroom', () => {
+    it('mapeia os alunos da turma pelo id da turma', () => {
+      service.getByClassroom(3).subscribe((students) => {
+        expect(students).toEqual([{ id: 7, name: 'Aluno A', gender: 'M' }]);
+      });
+
+      const req = httpMock.expectOne(`${api_service}/classrooms/3/students`);
+      expect(req.request.method).toBe('GET');
+      req.flush({
+        students: [{
+          id: 7,
+          name: 'Aluno A',
+          birthDate: '2015-01-01',
+          gender: 'MALE',
+          classroomId: 3,
+          classroomName: 'Turma C',
+        }],
+      });
+    });
+
+    it('alimenta o signal students com os alunos da turma', () => {
+      service.getByClassroom(3).subscribe();
+      httpMock.expectOne(`${api_service}/classrooms/3/students`).flush({
+        students: [{
+          id: 7,
+          name: 'Aluno A',
+          birthDate: '2015-01-01',
+          gender: 'MALE',
+          classroomId: 3,
+          classroomName: 'Turma C',
+        }],
+      });
+
+      expect(service.students()).toEqual([{ id: 7, name: 'Aluno A', gender: 'M' }]);
+    });
+  });
 });

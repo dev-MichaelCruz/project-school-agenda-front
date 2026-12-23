@@ -10,7 +10,6 @@ import {
 import { ClassroomsService } from './classrooms.service';
 import { api_service } from '../base-url';
 import { ClassroomDTO } from '../../models/classrooms.dto';
-import { StudentDTO } from '../../models/students.dto';
 
 describe('ClassroomsService', () => {
   let service: ClassroomsService;
@@ -77,27 +76,6 @@ describe('ClassroomsService', () => {
       const req = httpMock.expectOne(`${api_service}/classrooms/7`);
       expect(req.request.method).toBe('GET');
       req.flush({ teacherId: 9, teacherName: 'Prof', classrooms: [{ id: 3, name: 'Turma C' }] });
-    });
-  });
-
-  describe('getStudentsByClassroom', () => {
-    it('mapeia os alunos da turma pelo id da turma', () => {
-      service.getStudentsByClassroom(3).subscribe((students) => {
-        expect(students).toEqual([{ id: 7, name: 'Aluno A', gender: 'M' }]);
-      });
-
-      const req = httpMock.expectOne(`${api_service}/classrooms/3/students`);
-      expect(req.request.method).toBe('GET');
-      req.flush({
-        students: [{
-          id: 7,
-          name: 'Aluno A',
-          birthDate: '2015-01-01',
-          gender: 'MALE',
-          classroomId: 3,
-          classroomName: 'Turma C',
-        }],
-      });
     });
   });
 

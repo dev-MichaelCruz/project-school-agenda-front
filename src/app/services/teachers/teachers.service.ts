@@ -10,7 +10,7 @@ export class TeachersService {
   private readonly baseUrl = api_service;
 
   /** Shared state via signals: the cache is synchronized between consumers. */
-  private readonly _teachers = signal<ReadonlyArray<TeacherResponseDTO>>([]);
+  private readonly _teachers = signal<readonly TeacherResponseDTO[]>([]);
   private readonly _teachersLoaded = signal(false);
 
   readonly teachers = this._teachers.asReadonly();
@@ -35,7 +35,7 @@ export class TeachersService {
     );
   }
 
-  private setTeachers(teachers: ReadonlyArray<TeacherResponseDTO>): void {
+  private setTeachers(teachers: readonly TeacherResponseDTO[]): void {
     this._teachers.set(teachers);
     this._teachersLoaded.set(true);
   }

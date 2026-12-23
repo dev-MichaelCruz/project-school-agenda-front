@@ -1,4 +1,4 @@
-import { Directive, ElementRef, inject } from '@angular/core';
+import { Directive, ElementRef, effect, input, inject, untracked } from '@angular/core';
 import { focusMainHeading, trapTabKey } from '../utils/focus-management';
 
 @Directive({
@@ -13,8 +13,34 @@ import { focusMainHeading, trapTabKey } from '../utils/focus-management';
   },
 })
 export class AccessibleModal {
+  /**
+   * Quando true, simula a abertura do modal (memoriza e foca o primeiro
+   * controle); ao virar false, devolve o foco à origem — para componentes que
+   * controlam o modal via signals, sem o JavaScript do Bootstrap.
+   */
+  aberto = input(false);
+
   private element = inject<ElementRef<HTMLElement>>(ElementRef);
   private opener: HTMLElement | null = null;
+  private estavaAberto = false;
+
+  constructor() {
+    effect(() => {
+      const visivel = this.aberto();
+      const transicao = visivel !== this.estavaAberto;
+      untracked(() => (this.estavaAberto = visivel));
+
+      if (!transicao) return;
+
+      if (visivel) {
+        this.rememberFocus();
+        this.focusInitialControl();
+      } else {
+        this.releaseFocus();
+        this.restoreFocus();
+      }
+    });
+  }
 
   onKeydown(event: KeyboardEvent): void {
     trapTabKey(event, this.element.nativeElement);

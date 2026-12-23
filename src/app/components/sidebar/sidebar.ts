@@ -12,7 +12,7 @@ import {
   RouterLinkActive
 } from '@angular/router';
 
-import { AuthService } from '../../services/auth-service';
+import { AuthService } from '../../services/auth.service';
 import { trapTabKey } from '../../utils/focus-management';
 
 @Component({
@@ -29,13 +29,13 @@ export class Sidebar {
   menuOpen = input<boolean>(false);
   modal = input(false);
 
-  close = output<void>();
+  menuClose = output<void>();
 
   onKeydown(event: KeyboardEvent): void {
     if (!this.modal()) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      this.close.emit();
+      this.menuClose.emit();
     } else {
       trapTabKey(event, event.currentTarget as HTMLElement);
     }

@@ -5,8 +5,8 @@
       label="Buscar família"
       [query]="busca"
       [loading]="estadoDados() === 'loading'"
-      (search)="busca = $event"
-      (refresh)="carregarFamilias()" />
+      (queryChange)="busca = $event"
+      (refreshList)="carregarFamilias()" />
   </header>
 
   <!-- TOAST -->

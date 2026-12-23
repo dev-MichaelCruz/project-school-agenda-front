@@ -3,6 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timeout, TimeoutError } from 'rxjs';
 
 import { CommonModule } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ListToolbar } from '../../../components/list-toolbar/list-toolbar';
 import { DataFeedback } from '../../../components/data-feedback/data-feedback';
 import { DATA_LOAD_TIMEOUT_MS, DataLoadState } from '../../../utils/data-load-state';
@@ -12,8 +13,10 @@ import { TeacherResponseDTO } from '../../../models/teacher.dto';
 import { TeachersService } from '../../../services/teachers/teachers.service';
 import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
-
-declare const bootstrap: any;
+import {
+  BootstrapModalLike,
+  createBootstrapModal,
+} from '../../../utils/bootstrap-modal';
 
 @Component({
   selector: 'app-deletar-professor',
@@ -46,7 +49,7 @@ export class DeletarProfessor implements OnInit {
   @ViewChild('modalDeleteProfessor')
   private modalElement!: ElementRef<HTMLElement>;
 
-  private modalInstance: any;
+  private modalInstance: BootstrapModalLike | null = null;
 
   fecharMensagem(): void {
     this.toastVisivel = false;
@@ -71,7 +74,7 @@ export class DeletarProfessor implements OnInit {
         this.estadoDados.set('loaded');
       },
 
-      error: (err) => {
+      error: (err: unknown) => {
         this.estadoDados.set(err instanceof TimeoutError ? 'timeout' : 'error');
       },
     });
@@ -83,11 +86,8 @@ export class DeletarProfessor implements OnInit {
 
     if (!this.modalElement?.nativeElement) return;
 
-    if (!this.modalInstance) {
-      this.modalInstance = new bootstrap.Modal(this.modalElement.nativeElement);
-    }
-
-    this.modalInstance.show();
+    this.modalInstance ??= createBootstrapModal(this.modalElement.nativeElement);
+    this.modalInstance?.show();
   }
 
   confirmarDelete(): void {
@@ -109,13 +109,16 @@ export class DeletarProfessor implements OnInit {
 
       },
 
-      error: (err) => {
+      error: (err: unknown) => {
         let mensagem = 'Erro ao deletar professor.';
 
-        if (typeof err?.error === 'string') {
-          mensagem = err.error;
-        } else if (err?.error?.message) {
-          mensagem = err.error.message;
+        if (err instanceof HttpErrorResponse) {
+          const body = err.error as unknown;
+          if (typeof body === 'string') {
+            mensagem = body;
+          } else if (typeof body === 'object' && body !== null && typeof (body as Record<string, unknown>)['message'] === 'string') {
+            mensagem = (body as Record<string, string>)['message'];
+          }
         }
 
         this.erroExclusao.set(mensagem);

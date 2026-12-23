@@ -4,13 +4,12 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 
 import { DeletarFamilia } from './deletar-familia';
-import { FamilyService } from '../../../services/family/family.service';
+import { FamilyResponseDTO } from '../../../models/family.dto';
 
 describe('DeletarFamilia', () => {
   let component: DeletarFamilia;
   let fixture: ComponentFixture<DeletarFamilia>;
   let httpMock: HttpTestingController;
-  let familyService: FamilyService;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -22,7 +21,6 @@ describe('DeletarFamilia', () => {
     fixture = TestBed.createComponent(DeletarFamilia);
     component = fixture.componentInstance;
     httpMock = TestBed.inject(HttpTestingController);
-    familyService = TestBed.inject(FamilyService);
   });
 
   afterEach(() => {
@@ -68,7 +66,7 @@ describe('DeletarFamilia', () => {
   // Filtering logic is tested indirectly through integration tests
 
   it('should open modal when clicking delete button', () => {
-    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as any;
+    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as FamilyResponseDTO;
     
     component.abrirModal(mockFamilia);
 
@@ -77,7 +75,7 @@ describe('DeletarFamilia', () => {
   });
 
   it('should delete family successfully', () => {
-    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as any;
+    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as FamilyResponseDTO;
     component.familiaSelecionada = mockFamilia;
 
     component.confirmarDelete();
@@ -91,7 +89,7 @@ describe('DeletarFamilia', () => {
   });
 
   it('should handle error when deleting family fails', () => {
-    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as any;
+    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as FamilyResponseDTO;
     component.familiaSelecionada = mockFamilia;
 
     component.confirmarDelete();

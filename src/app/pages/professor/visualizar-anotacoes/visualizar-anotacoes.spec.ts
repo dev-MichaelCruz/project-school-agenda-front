@@ -1,16 +1,16 @@
-﻿import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 
 import { VisualizarAnotacoesComponent } from './visualizar-anotacoes';
-import { AuthService } from '../../../services/auth-service';
+import { AuthService } from '../../../services/auth.service';
 import { roleEnum } from '../../../types/role';
 import { api_service } from '../../../services/base-url';
 
 /** Faz login para definir o papel (e dispara os efeitos do componente). */
-function loginAs(authService: AuthService, role: string): void {
-  authService.login('a@b.com', 'senha').subscribe({ error: () => {} });
+function loginAs(authService: AuthService): void {
+  authService.login('a@b.com', 'senha').subscribe();
 }
 
 function noteDto(id: number, authorRole: string) {
@@ -21,7 +21,7 @@ function noteDto(id: number, authorRole: string) {
     authorId: id,
     authorName: 'Autor',
     authorRole,
-    title: 'AnotaÃ§Ã£o',
+    title: 'Anotação',
     content: `Nota ${id}`,
     type: 'BEHAVIOR',
     status: 'OPEN',
@@ -62,15 +62,15 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('deve iniciar na etapa de seleÃ§Ã£o de turma', () => {
+  it('deve iniciar na etapa de seleção de turma', () => {
     fixture.detectChanges();
     expect(component.etapa()).toBe('turma');
     expect(component.anotacaoSelecionada()).toBeNull();
   });
 
-  it('deve carregar as turmas quando o papel Ã© professor', () => {
+  it('deve carregar as turmas quando o papel é professor', () => {
     fixture.detectChanges();
-    loginAs(authService, roleEnum.TEACHER);
+    loginAs(authService);
 
     httpMock.expectOne(`${api_service}/auth/login`).flush({ token: 'jwt', role: roleEnum.TEACHER });
     fixture.detectChanges();
@@ -83,9 +83,9 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component.turmas().length).toBe(1);
   });
 
-  it('deve pular a seleÃ§Ã£o de turma quando o papel Ã© responsÃ¡vel', () => {
+  it('deve pular a seleção de turma quando o papel é responsável', () => {
     fixture.detectChanges();
-    loginAs(authService, roleEnum.RESPONSIBLE);
+    loginAs(authService);
 
     httpMock.expectOne(`${api_service}/auth/login`).flush({ token: 'jwt', role: roleEnum.RESPONSIBLE });
     fixture.detectChanges();
@@ -96,7 +96,7 @@ describe('VisualizarAnotacoesComponent', () => {
     req.flush([]);
   });
 
-  it('deve carregar e classificar as anotaÃ§Ãµes do aluno selecionado', () => {
+  it('deve carregar e classificar as anotações do aluno selecionado', () => {
     fixture.detectChanges();
 
     component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
@@ -115,7 +115,7 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component.anotacoesPais().map((n) => n.id)).toEqual([2]);
   });
 
-  it('deve filtrar as anotaÃ§Ãµes pela busca', () => {
+  it('deve filtrar as anotações pela busca', () => {
     fixture.detectChanges();
 
     component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
@@ -132,7 +132,7 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component.anotacoesFiltradas().map((n) => n.id)).toEqual([1]);
   });
 
-  it('deve exibir a anotaÃ§Ã£o selecionada', () => {
+  it('deve exibir a anotação selecionada', () => {
     fixture.detectChanges();
 
     component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
@@ -150,7 +150,7 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component.anotacaoSelecionada()).toBeNull();
   });
 
-  it('nÃ£o deve permitir marcar como lida a prÃ³pria anotaÃ§Ã£o', () => {
+  it('não deve permitir marcar como lida a própria anotação', () => {
     fixture.detectChanges();
 
     component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
@@ -161,12 +161,12 @@ describe('VisualizarAnotacoesComponent', () => {
       .flush([noteDto(1, roleEnum.TEACHER)]);
     fixture.detectChanges();
 
-    // Sem papel logado (ou anotaÃ§Ã£o do mesmo autor), nÃ£o pode marcar.
+    // Sem papel logado (ou anotação do mesmo autor), não pode marcar.
     component.selecionar(1);
     expect(component.podeMarcarComoLida()).toBe(false);
   });
 
-  it('nÃ£o deve chamar a API ao marcar como lida sem anotaÃ§Ã£o selecionada', () => {
+  it('não deve chamar a API ao marcar como lida sem anotação selecionada', () => {
     fixture.detectChanges();
     component.marcarComoLida();
     httpMock.expectNone(`${api_service}/notes/1`);
@@ -194,7 +194,7 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component.anotacoes().find((n) => n.id === 1)?.lida).toBe(true);
   });
 
-  it('deve voltar para a etapa de aluno e limpar a seleÃ§Ã£o', () => {
+  it('deve voltar para a etapa de aluno e limpar a seleção', () => {
     fixture.detectChanges();
 
     component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
