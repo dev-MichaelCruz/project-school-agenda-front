@@ -34,7 +34,9 @@ export class TeachersService {
 
   /** Removes a teacher by id. */
   remove(teacherId: number): Observable<void> {
+    const originToken = currentSessionToken();
     return this.http.delete<void>(`${this.baseUrl}/director/teachers/${teacherId}`).pipe(
+      discardIfStaleSession(originToken),
       tap(() => this._teachers.update((lista) => lista.filter((p) => p.teacherId !== teacherId))),
     );
   }

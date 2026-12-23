@@ -55,6 +55,17 @@ describe('authInterceptor', () => {
     expect(req.headers.has('Authorization')).toBeFalse();
   });
 
+  it('não injeta token em URLs que apenas casam por prefixo com a API', () => {
+    sessionStorage.setItem(
+      'session',
+      JSON.stringify({ token: 'abc123', role: 'TEACHER' }),
+    );
+    // "/api-extra/..." não pertence ao caminho da API ("/api/").
+    const apiBase = api_service.replace(/\/+$/, '');
+    const req = run(`${apiBase}-extra/rota`);
+    expect(req.headers.has('Authorization')).toBeFalse();
+  });
+
   it('should not set Authorization header when the session has no token', () => {
     sessionStorage.setItem('session', JSON.stringify({ role: 'TEACHER' }));
     const req = run(`${api_service}/anything`);

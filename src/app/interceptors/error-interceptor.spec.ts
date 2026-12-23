@@ -90,7 +90,11 @@ describe('errorInterceptor', () => {
       let expired = 0;
       sessionEvents.expired$.subscribe(() => expired++);
 
-      const req = new HttpRequest('GET', `${api_service}/protected`);
+      // A 401 da sessão atual exige o token da sessão na request, como o
+      // authInterceptor injetaria em uma requisição real.
+      const req = new HttpRequest('GET', `${api_service}/protected`, {
+        headers: new HttpHeaders().set('Authorization', 'Bearer tok-abc'),
+      });
       const error = new HttpErrorResponse({ status: 401, url: req.url });
       spyOn(console, 'error');
 
@@ -103,6 +107,26 @@ describe('errorInterceptor', () => {
       expect(authMock.logout).toHaveBeenCalled();
       expect(expired).toBe(1);
       expect(navigateSpy).toHaveBeenCalledWith(['/login']);
+    });
+
+    it('não encerra sessão iniciada depois por um 401 de requisição anônima', () => {
+      // A request saiu anônima (ex.: login) e falhou com 401, mas entre
+      // então uma nova sessão foi iniciada — ela não deve ser encerrada.
+      authMock.isLoggedIn = () => true;
+      saveSession({ token: 'tok-atual', role: roleEnum.TEACHER });
+      spyOn(console, 'error');
+
+      const req = new HttpRequest('GET', `${api_service}/auth/login`);
+      const error = new HttpErrorResponse({ status: 401, url: req.url });
+
+      TestBed.runInInjectionContext(() => {
+        errorInterceptor(req, makeNext(throwError(() => error))).subscribe({
+          error: () => undefined,
+        });
+      });
+
+      expect(authMock.logout).not.toHaveBeenCalled();
+      expect(navigateSpy).not.toHaveBeenCalled();
     });
 
     it('does not redirect on 401 when there is no active session (e.g. login failure)', () => {
@@ -183,6 +207,26 @@ describe('errorInterceptor', () => {
   });
 
   describe('escopo da API', () => {
+    it('não loga nem trata erros de URLs que apenas casam por prefixo com a API', () => {
+      const spy = spyOn(console, 'error');
+      authMock.isLoggedIn = () => true;
+
+      // Mesma origem, mas o caminho é "/api-extra/..." — fora da API ("/api/").
+      const apiBase = api_service.replace(/\/+$/, '');
+      const req = new HttpRequest('GET', `${apiBase}-extra/rota`);
+      const error = new HttpErrorResponse({ status: 401, url: req.url });
+
+      TestBed.runInInjectionContext(() => {
+        errorInterceptor(req, makeNext(throwError(() => error))).subscribe({
+          error: () => undefined,
+        });
+      });
+
+      expect(spy).not.toHaveBeenCalled();
+      expect(authMock.logout).not.toHaveBeenCalled();
+      expect(navigateSpy).not.toHaveBeenCalled();
+    });
+
     it('não loga nem trata erros de requisições fora da API', () => {
       const spy = spyOn(console, 'error');
       authMock.isLoggedIn = () => true;

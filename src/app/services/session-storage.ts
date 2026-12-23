@@ -25,7 +25,7 @@ export function loadSession(): Session | null {
 
   try {
     const parsed = JSON.parse(raw) as Partial<Session>;
-    if (typeof parsed.token !== 'string' || !parsed.token) return null;
+    if (typeof parsed.token !== 'string' || parsed.token.trim().length === 0) return null;
     if (!isRole(parsed.role)) return null;
     return { token: parsed.token, role: parsed.role };
   } catch {

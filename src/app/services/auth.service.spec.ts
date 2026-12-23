@@ -276,8 +276,20 @@ describe('AuthService', () => {
       students.getByClassroom(1).subscribe();
       httpTesting
         .expectOne(`${api_service}/classrooms/1/students`)
-        .flush({ students: [] });
-      expect(students.students()).toBeDefined();
+        .flush({
+          students: [
+            {
+              id: 7,
+              name: 'Aluno A',
+              birthDate: '2015-01-01',
+              gender: 'MALE',
+              classroomId: 1,
+              classroomName: 'Turma A',
+            },
+          ],
+        });
+      // O cache precisa estar populado para a limpeza ser verificável.
+      expect(students.students().length).toBe(1);
 
       const service = injectService();
       service.logout();

@@ -50,7 +50,9 @@ export class ClassroomsService {
   }
 
   remove(classroomId: number): Observable<void> {
+    const originToken = currentSessionToken();
     return this.http.delete<void>(`${this.baseUrl}/director/classrooms/${classroomId}`).pipe(
+      discardIfStaleSession(originToken),
       tap(() => this._classrooms.update((lista) => lista.filter((c) => c.id !== classroomId))),
     );
   }

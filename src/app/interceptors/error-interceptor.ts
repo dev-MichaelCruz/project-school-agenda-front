@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { catchError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { SessionEvents } from '../services/session-events';
-import { api_service } from '../services/base-url';
+import { isApiUrl } from '../services/api-scope';
 import { currentSessionToken } from '../services/session-storage';
 
 /** Extrai o token Bearer presente na request, se houver. */
@@ -26,7 +26,7 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
 
   return next(req).pipe(
     catchError((error: unknown) => {
-      if (error instanceof HttpErrorResponse && req.url.startsWith(api_service)) {
+      if (error instanceof HttpErrorResponse && isApiUrl(req.url)) {
         console.error(
           `HTTP ${error.status} em ${req.method} ${req.url}:`,
           error.message,
@@ -35,10 +35,13 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
         const currentToken = currentSessionToken();
         const requestToken = bearerToken(req);
 
-        const isStaleSession =
-          requestToken !== null && currentToken !== null && requestToken !== currentToken;
+        // Só encerra a sessão quando o 401 pertence à sessão atual: a
+        // request precisa ter portado um token e ele deve ser o atual.
+        // 401s anônimos (ex.: falha de login) nunca derrubam sessões.
+        const isCurrentSession =
+          requestToken !== null && requestToken === currentToken;
 
-        if (error.status === 401 && auth.isLoggedIn() && !isStaleSession) {
+        if (error.status === 401 && auth.isLoggedIn() && isCurrentSession) {
           auth.logout();
           sessionEvents.emitExpired();
           router.navigate(['/login']);

@@ -34,7 +34,9 @@ export class FamilyService {
 
   /** Removes a family by the responsible party id. */
   remove(responsibleId: number): Observable<void> {
+    const originToken = currentSessionToken();
     return this.http.delete<void>(`${this.baseUrl}/director/families/${responsibleId}`).pipe(
+      discardIfStaleSession(originToken),
       tap(() =>
         this._families.update((lista) =>
           lista.filter((familia) => familia.responsibleId !== responsibleId),
