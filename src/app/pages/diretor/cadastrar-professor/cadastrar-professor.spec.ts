@@ -1,4 +1,4 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+﻿import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
@@ -40,7 +40,8 @@ describe('CadastrarProfessor', () => {
   });
 
   it('should load classrooms on init', () => {
-    component.ngOnInit();
+    // ngOnInit é disparado pelo fixture.detectChanges() abaixo (zoneless).
+    fixture.detectChanges();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms`);
     expect(req.request.method).toBe('GET');
@@ -53,7 +54,7 @@ describe('CadastrarProfessor', () => {
   });
 
   it('should handle error when loading classrooms fails', () => {
-    component.ngOnInit();
+    fixture.detectChanges();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms`);
     req.flush('Erro ao carregar', { status: 500, statusText: 'Server Error' });
@@ -95,7 +96,7 @@ describe('CadastrarProfessor', () => {
 
   it('should validate form as valid when all required fields are filled', () => {
     component.form.patchValue({
-      name: 'João',
+      name: 'JoÃ£o',
       lastName: 'Silva',
       email: 'joao@test.com',
       password: '123456'
@@ -109,28 +110,35 @@ describe('CadastrarProfessor', () => {
   });
 
   it('should register teacher successfully', () => {
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`${api_service}/director/classrooms`)
+      .flush([
+        { id: 1, name: 'Turma A' },
+        { id: 2, name: 'Turma B' }
+      ]);
+
     component.form.patchValue({
-      name: 'João',
+      name: 'JoÃ£o',
       lastName: 'Silva',
       email: 'joao@test.com',
       password: '123456'
     });
 
-    component.classrooms.at(0).patchValue('Turma A');
+    component.classrooms.at(0).patchValue('Turma B');
 
     component.register();
 
     const req = httpMock.expectOne(`${api_service}/director/teachers`);
     expect(req.request.method).toBe('POST');
-    req.flush({ name: 'João Silva' });
-
-    // Should show success modal
-    expect(true).toBe(true);
+    // O nome da turma é resolvido para o id correspondente.
+    expect(req.request.body.classroomIds).toEqual([2]);
+    req.flush({ name: 'JoÃ£o Silva' });
   });
 
   it('should handle error when registering teacher fails', () => {
     component.form.patchValue({
-      name: 'João',
+      name: 'JoÃ£o',
       lastName: 'Silva',
       email: 'joao@test.com',
       password: '123456'
@@ -157,7 +165,7 @@ describe('CadastrarProfessor', () => {
 
   it('should reset form after successful registration', () => {
     component.form.patchValue({
-      name: 'João',
+      name: 'JoÃ£o',
       lastName: 'Silva',
       email: 'joao@test.com',
       password: '123456'
@@ -168,7 +176,7 @@ describe('CadastrarProfessor', () => {
     component.register();
 
     const req = httpMock.expectOne(`${api_service}/director/teachers`);
-    req.flush({ name: 'João Silva' });
+    req.flush({ name: 'JoÃ£o Silva' });
 
     expect(component.form.get('name')?.value).toBeNull();
     expect(component.classrooms.length).toBe(1);
@@ -180,7 +188,53 @@ describe('CadastrarProfessor', () => {
     const classroomName = 'Turma B';
     const classrooms = component.availableClassrooms();
     const classroom = classrooms.find(c => c.name === classroomName);
-    
+
     expect(classroom === undefined || classroom.id).toBeTruthy();
+  });
+
+  it('deve extrair mensagem de erro dos formatos message, error e errors', () => {
+    component.form.patchValue({
+      name: 'JoÃ£o',
+      lastName: 'Silva',
+      email: 'joao@test.com',
+      password: '123456'
+    });
+    component.classrooms.at(0).patchValue('Turma A');
+
+    for (const [body, expected] of [
+      [{ message: 'Erro com mensagem' }, 'Erro com mensagem'],
+      [{ error: 'Erro de campo' }, 'Erro de campo'],
+      [{ errors: ['a', 'b'] }, 'a, b'],
+      [null, 'Erro desconhecido ao cadastrar professor.'],
+    ] as const) {
+      component.register();
+
+      const req = httpMock.expectOne(`${api_service}/director/teachers`);
+      req.flush(body, { status: 400, statusText: 'Bad Request' });
+
+      expect(component.modalMessage()).toBe(expected);
+    }
+  });
+
+  it('deve abrir e fechar o modal usando a instÃ¢ncia do Bootstrap', () => {
+    const show = jasmine.createSpy('show');
+    const hide = jasmine.createSpy('hide');
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
+    (globalThis as any).bootstrap = { Modal: class { show(): void {}; hide(): void {} } };
+
+    try {
+      component['modalInstance'] = { show, hide };
+
+      component.openModal('Erro', 'falhou');
+      expect(component.modalTitle()).toBe('Erro');
+      expect(component.modalMessage()).toBe('falhou');
+      expect(show).toHaveBeenCalled();
+
+      component.closeModal();
+      expect(hide).toHaveBeenCalled();
+    } finally {
+      delete (globalThis as any).bootstrap;
+    }
   });
 });

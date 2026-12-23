@@ -9,7 +9,7 @@ import { TeacherResponseDTO } from '../../../models/teacher.dto';
 const mockTeacher = (): TeacherResponseDTO => ({
   teacherId: 1,
   userId: 1,
-  name: 'João Silva',
+  name: 'JoÃ£o Silva',
   email: 'joao@test.com',
   classrooms: [],
 });
@@ -49,12 +49,13 @@ describe('DeletarProfessor', () => {
   });
 
   it('should load teachers on init', () => {
-    component.ngOnInit();
+    // ngOnInit é disparado pelo fixture.detectChanges() abaixo (zoneless).
+    fixture.detectChanges();
 
     const req = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers');
     expect(req.request.method).toBe('GET');
     req.flush([
-      { teacherId: 1, name: 'João Silva', email: 'joao@test.com' },
+      { teacherId: 1, name: 'JoÃ£o Silva', email: 'joao@test.com' },
       { teacherId: 2, name: 'Maria Santos', email: 'maria@test.com' }
     ]);
 
@@ -63,7 +64,7 @@ describe('DeletarProfessor', () => {
   });
 
   it('should handle error when loading teachers fails', () => {
-    component.ngOnInit();
+    fixture.detectChanges();
 
     const req = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers');
     req.flush('Erro ao carregar', { status: 500, statusText: 'Server Error' });
@@ -94,7 +95,7 @@ describe('DeletarProfessor', () => {
     req.flush(null);
 
     expect(component.toastVisivel).toBe(true);
-    expect(component.toastMensagem).toContain('João Silva');
+    expect(component.toastMensagem).toContain('JoÃ£o Silva');
   });
 
   it('should handle error when deleting teacher fails', () => {
@@ -128,10 +129,53 @@ describe('DeletarProfessor', () => {
 
   it('should prevent duplicate loading requests', () => {
     component.estadoDados.set('loading');
-    
+
     component.carregarProfessores();
 
     // No request should be made when already loading
     httpMock.expectNone(() => true);
+  });
+
+  it('deve extrair mensagem do corpo object na falha de exclusÃ£o', () => {
+    component.professorSelecionado = mockTeacher();
+
+    component.confirmarDelete();
+
+    httpMock
+      .expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers/1')
+      .flush({ message: 'Professor nÃ£o encontrado' }, { status: 404, statusText: 'Not Found' });
+
+    expect(component.erroExclusao()).toBe('Professor nÃ£o encontrado');
+  });
+
+  it('deve mostrar o modal via instÃ¢ncia Bootstrap ao abrir e escondÃª-lo apÃ³s excluir', () => {
+    const show = jasmine.createSpy('show');
+    const hide = jasmine.createSpy('hide');
+    // O stub do Bootstrap precisa existir antes do primeiro cycle, quando
+    // ngAfterViewInit resolve o ViewChild e cria a instância do modal.
+    (globalThis as any).bootstrap = {
+      Modal: class { show(): void { show(); } hide(): void { hide(); } },
+    };
+    try {
+      // ngOnInit é disparado pelo primeiro fixture.detectChanges() (zoneless).
+      fixture.detectChanges();
+      httpMock
+        .expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers')
+        .flush([]);
+      fixture.autoDetectChanges();
+
+      component.abrirModal(mockTeacher());
+      expect(show).toHaveBeenCalled();
+
+      component.confirmarDelete();
+      httpMock
+        .expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers/1')
+        .flush(null);
+
+      expect(hide).toHaveBeenCalled();
+      expect(component.toastVisivel).toBe(true);
+    } finally {
+      delete (globalThis as any).bootstrap;
+    }
   });
 });

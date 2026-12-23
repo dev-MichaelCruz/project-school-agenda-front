@@ -40,6 +40,17 @@ describe('TeachersService', () => {
       expect(req.request.method).toBe('GET');
       req.flush([]);
     });
+
+    it('usa lista vazia quando a resposta não tem corpo', () => {
+      service.list().subscribe();
+
+      const req = httpMock.expectOne(`${api_service}/director/teachers`);
+      // null passa pelo HttpClient e exercita o fallback `teachers ?? []`.
+      req.flush(null);
+
+      expect(service.teachers()).toEqual([]);
+      expect(service.teachersLoaded()).toBeTrue();
+    });
   });
 
   describe('create', () => {
@@ -68,6 +79,21 @@ describe('TeachersService', () => {
       const req = httpMock.expectOne(`${api_service}/director/teachers/3`);
       expect(req.request.method).toBe('DELETE');
       req.flush(null);
+    });
+
+    it('atualiza o cache removendo apenas o professor deletado', () => {
+      service.list().subscribe();
+      httpMock
+        .expectOne(`${api_service}/director/teachers`)
+        .flush([
+          { teacherId: 1, name: 'Prof A' },
+          { teacherId: 2, name: 'Prof B' },
+        ] as any);
+
+      service.remove(1).subscribe();
+      httpMock.expectOne(`${api_service}/director/teachers/1`).flush(null);
+
+      expect(service.teachers().map((t) => t.teacherId)).toEqual([2]);
     });
   });
 });

@@ -164,6 +164,53 @@ describe('VisualizarAnotacoesComponent', () => {
     // Sem papel logado (ou anotação do mesmo autor), não pode marcar.
     component.selecionar(1);
     expect(component.podeMarcarComoLida()).toBe(false);
+
+  });
+
+  it('não deve permitir marcar como lida a própria anotação com papel logado', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush({ teacherId: 1, teacherName: 'Prof', classrooms: [] });
+    fixture.detectChanges();
+
+    component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
+    fixture.detectChanges();
+
+    httpMock
+      .expectOne(`${api_service}/notes/student/7`)
+      .flush([noteDto(1, roleEnum.TEACHER)]);
+    fixture.detectChanges();
+
+    component.selecionar(1);
+    expect(component.podeMarcarComoLida()).toBe(false);
+  });
+
+  it('deve permitir marcar como lida quando o papel difere do autor', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.RESPONSIBLE });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/students/my/responsible`).flush([]);
+    fixture.detectChanges();
+
+    component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
+    fixture.detectChanges();
+
+    httpMock
+      .expectOne(`${api_service}/notes/student/7`)
+      .flush([noteDto(1, roleEnum.TEACHER)]);
+    fixture.detectChanges();
+
+    component.selecionar(1);
+    expect(component.podeMarcarComoLida()).toBe(true);
   });
 
   it('não deve chamar a API ao marcar como lida sem anotação selecionada', () => {
@@ -194,6 +241,35 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component.anotacoes().find((n) => n.id === 1)?.lida).toBe(true);
   });
 
+  it('deve marcar como lida anotação do professor e atualizar anotacoesPais', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.RESPONSIBLE });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/students/my/responsible`).flush([]);
+    fixture.detectChanges();
+
+    component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
+    fixture.detectChanges();
+
+    httpMock
+      .expectOne(`${api_service}/notes/student/7`)
+      .flush([noteDto(2, roleEnum.TEACHER)]);
+    fixture.detectChanges();
+
+    component.selecionar(2);
+    component.marcarComoLida();
+
+    const req = httpMock.expectOne(`${api_service}/notes/2`);
+    expect(req.request.method).toBe('PATCH');
+    req.flush(null);
+    fixture.detectChanges();
+
+    expect(component.anotacoesPais().find((n) => n.id === 2)?.lida).toBe(true);
+  });
+
   it('deve voltar para a etapa de aluno e limpar a seleção', () => {
     fixture.detectChanges();
 
@@ -211,5 +287,229 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component.alunoSelecionado()).toBeNull();
     expect(component.selecionadaId()).toBeNull();
     expect(component.etapa()).toBe('aluno');
+  });
+
+  it('deve abrir modal de erro quando as anotações falham ao carregar', () => {
+    fixture.detectChanges();
+    component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
+    fixture.detectChanges();
+
+    httpMock
+      .expectOne(`${api_service}/notes/student/7`)
+      .flush('erro', { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+
+    expect(component.modalTitulo()).toBe('Erro');
+    expect(component.modalMensagem()).toBe('Não foi possível carregar as anotações.');
+  });
+
+  it('deve selecionar turma, carregar alunos e avançar para a etapa de aluno', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+
+    const classroomsReq = httpMock.expectOne(`${api_service}/classrooms/my/teacher`);
+    classroomsReq.flush({
+      teacherId: 1,
+      teacherName: 'Prof',
+      classrooms: [{ id: 5, name: 'Turma B' }],
+    });
+    fixture.detectChanges();
+
+    component.selecionarTurma({ id: 5, name: 'Turma B' });
+
+    const studentsReq = httpMock.expectOne(`${api_service}/classrooms/5/students`);
+    expect(studentsReq.request.method).toBe('GET');
+    studentsReq.flush({
+      classroomId: 5,
+      classroomName: 'Turma B',
+      students: [
+        { id: 3, name: 'Ana', gender: 'F', classroomId: 5, classroomName: 'Turma B', userId: 9, responsibleId: 1, responsibleName: 'Mãe', emails: [] },
+      ],
+    });
+    fixture.detectChanges();
+
+    expect(component.turmaSelecionada()).toEqual({ id: 5, name: 'Turma B' });
+    expect(component.alunoSelecionado()).toBeNull();
+    expect(component.etapa()).toBe('aluno');
+  });
+
+  it('deve abrir modal de erro quando os alunos da turma falham', () => {
+    fixture.detectChanges();
+
+    component.selecionarTurma({ id: 5, name: 'Turma B' });
+
+    httpMock
+      .expectOne(`${api_service}/classrooms/5/students`)
+      .flush('erro', { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+
+    expect(component.modalTitulo()).toBe('Erro');
+    expect(component.modalMensagem()).toBe('Não foi possível carregar os alunos da turma.');
+  });
+
+  it('deve atualizar as turmas e abrir modal de erro quando falham', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush({ teacherId: 1, teacherName: 'Prof', classrooms: [] });
+
+    component.atualizarTurmas();
+
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush('erro', { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+
+    expect(component.modalTitulo()).toBe('Erro');
+    expect(component.modalMensagem()).toBe('Não foi possível atualizar as turmas.');
+  });
+
+  it('deve atualizar os alunos do responsável e abrir modal em erro', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.RESPONSIBLE });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/students/my/responsible`).flush([]);
+
+    component.atualizarAlunos();
+
+    httpMock
+      .expectOne(`${api_service}/students/my/responsible`)
+      .flush('erro', { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+
+    expect(component.modalTitulo()).toBe('Erro');
+    expect(component.modalMensagem()).toBe('Não foi possível atualizar os alunos.');
+  });
+
+  it('deve atualizar os alunos da turma selecionada (professor)', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush({ teacherId: 1, teacherName: 'Prof', classrooms: [] });
+
+    component.turmaSelecionada.set({ id: 8, name: 'Turma C' });
+    component.atualizarAlunos();
+
+    const req = httpMock.expectOne(`${api_service}/classrooms/8/students`);
+    expect(req.request.method).toBe('GET');
+    req.flush({ classroomId: 8, classroomName: 'Turma C', students: [] });
+  });
+
+  it('não deve chamar a API ao atualizar alunos sem turma (professor)', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush({ teacherId: 1, teacherName: 'Prof', classrooms: [] });
+
+    component.turmaSelecionada.set(null);
+    component.atualizarAlunos();
+
+    httpMock.expectNone(`${api_service}/classrooms/undefined/students`);
+  });
+
+  it('deve voltar para a etapa de turma quando o papel é professor', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush({ teacherId: 1, teacherName: 'Prof', classrooms: [] });
+
+    component.voltarTurma();
+    expect(component.etapa()).toBe('turma');
+  });
+
+  it('não deve voltar para a etapa de turma quando o papel é responsável', () => {
+    fixture.detectChanges();
+    loginAs(authService);
+    httpMock
+      .expectOne(`${api_service}/auth/login`)
+      .flush({ token: 'jwt', role: roleEnum.RESPONSIBLE });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/students/my/responsible`).flush([]);
+
+    component.voltarTurma();
+    expect(component.etapa()).toBe('aluno');
+  });
+
+  it('deve recarregar as anotações ao atualizar', () => {
+    fixture.detectChanges();
+    component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/notes/student/7`).flush([]);
+
+    component.atualizarAnotacoes();
+    fixture.detectChanges(); // atualizacao é um effect que recarrega as anotações
+
+    const req = httpMock.expectOne(`${api_service}/notes/student/7`);
+    expect(req.request.method).toBe('GET');
+    req.flush([]);
+  });
+
+  it('deve abrir modal de erro quando marcar como lida falha', () => {
+    fixture.detectChanges();
+    component.selecionarAluno({ id: 7, name: 'Aluno', gender: 'M' });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/notes/student/7`).flush([noteDto(1, roleEnum.RESPONSIBLE)]);
+    fixture.detectChanges();
+
+    component.selecionar(1);
+    component.marcarComoLida();
+
+    httpMock
+      .expectOne(`${api_service}/notes/1`)
+      .flush('erro', { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+
+    expect(component.modalTitulo()).toBe('Erro');
+    expect(component.modalMensagem()).toBe('Não foi possível marcar a anotação como lida.');
+  });
+
+  it('deve fechar e abrir o modal via instância Bootstrap', () => {
+    const show = jasmine.createSpy('show');
+    const hide = jasmine.createSpy('hide');
+    class FakeModal {
+      show = show;
+      hide = hide;
+    }
+    (globalThis as any).bootstrap = { Modal: FakeModal };
+
+    try {
+      fixture.detectChanges(); // ngAfterViewInit cria a instância do modal
+
+      component.abrirModal('Erro', 'falhou');
+      expect(component.modalTitulo()).toBe('Erro');
+      expect(show).toHaveBeenCalled();
+
+      component.fecharModal();
+      expect(hide).toHaveBeenCalled();
+    } finally {
+      delete (globalThis as any).bootstrap;
+    }
   });
 });

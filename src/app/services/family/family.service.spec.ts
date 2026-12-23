@@ -59,6 +59,16 @@ describe('FamilyService', () => {
       expect(req.request.method).toBe('GET');
       req.flush([]);
     });
+
+    it('usa lista vazia quando a API retorna null', () => {
+      service.list().subscribe();
+
+      const req = httpMock.expectOne(`${api_service}/director/families`);
+      req.flush(null);
+
+      expect(service.families()).toEqual([]);
+      expect(service.familiesLoaded()).toBeTrue();
+    });
   });
 
   describe('remove', () => {
@@ -68,6 +78,21 @@ describe('FamilyService', () => {
       const req = httpMock.expectOne(`${api_service}/director/families/7`);
       expect(req.request.method).toBe('DELETE');
       req.flush(null);
+    });
+
+    it('atualiza o cache removendo apenas a família deleteada', () => {
+      service.list().subscribe();
+      httpMock
+        .expectOne(`${api_service}/director/families`)
+        .flush([
+          { responsibleId: 1, name: 'Família A' },
+          { responsibleId: 2, name: 'Família B' },
+        ] as any);
+
+      service.remove(1).subscribe();
+      httpMock.expectOne(`${api_service}/director/families/1`).flush(null);
+
+      expect(service.families().map((f) => f.responsibleId)).toEqual([2]);
     });
   });
 });

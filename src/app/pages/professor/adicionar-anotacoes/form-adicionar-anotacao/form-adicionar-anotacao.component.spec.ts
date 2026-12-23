@@ -77,6 +77,16 @@ describe('FormAdicionarAnotacaoComponent', () => {
     expect(component.imagemSelecionada()).toBeNull();
   });
 
+  it('deve abrir o seletor de arquivos ao chamar abrirSeletor', () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    const clickSpy = spyOn(input, 'click');
+
+    component.abrirSeletor(input);
+
+    expect(clickSpy).toHaveBeenCalled();
+  });
+
   it('deve limpar formulário, imagem e nome da imagem', () => {
     const file = new File(['conteudo'], 'foto.png', { type: 'image/png' });
     component.imagemSelecionada.set(file);

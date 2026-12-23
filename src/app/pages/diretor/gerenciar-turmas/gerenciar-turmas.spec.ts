@@ -44,7 +44,8 @@ describe('GerenciarTurmas', () => {
   });
 
   it('should load classrooms on init', () => {
-    component.ngOnInit();
+    // ngOnInit é disparado pelo fixture.detectChanges() abaixo (zoneless).
+    fixture.detectChanges();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms`);
     expect(req.request.method).toBe('GET');
@@ -58,7 +59,7 @@ describe('GerenciarTurmas', () => {
   });
 
   it('should handle error when loading classrooms fails', () => {
-    component.ngOnInit();
+    fixture.detectChanges();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms`);
     req.flush('Erro ao carregar', { status: 500, statusText: 'Server Error' });
@@ -95,7 +96,7 @@ describe('GerenciarTurmas', () => {
     // Should reload classrooms and reset form
     expect(component.form.get('turma')?.value).toBeNull();
 
-    // A criação dispara um recarregamento da lista
+    // A criaÃ§Ã£o dispara um recarregamento da lista
     const reloadReq = httpMock.expectOne(`${api_service}/director/classrooms`);
     expect(reloadReq.request.method).toBe('GET');
     reloadReq.flush([]);
@@ -181,5 +182,62 @@ describe('GerenciarTurmas', () => {
     component.carregarTurmas();
 
     httpMock.expectNone(`${api_service}/director/classrooms`);
+  });
+
+  it('deve usar mensagem de erro do corpo string e fallback nos demais casos', () => {
+    component.form.patchValue({ turma: 'Nova Turma' });
+    component.cadastrar();
+    httpMock
+      .expectOne(`${api_service}/director/classrooms`)
+      .flush('Nome jÃ¡ existe', { status: 400, statusText: 'Bad Request' });
+    expect(component.modalMensagem()).toBe('Nome jÃ¡ existe');
+
+    component.form.patchValue({ turma: 'Outra Turma' });
+    component.cadastrar();
+    httpMock
+      .expectOne(`${api_service}/director/classrooms`)
+      .flush({ message: 'x' }, { status: 400, statusText: 'Bad Request' });
+    expect(component.modalMensagem()).toBe('Erro ao cadastrar turma.');
+  });
+
+  it('deve usar mensagem de erro do corpo string ao deletar turma', () => {
+    component.turmaSelecionada.set({ id: 1, name: 'Turma A' });
+    component.confirmarExclusao();
+    httpMock
+      .expectOne(`${api_service}/director/classrooms/1`)
+      .flush('Turma com alunos', { status: 400, statusText: 'Bad Request' });
+    expect(component.modalMensagem()).toBe('Turma com alunos');
+  });
+
+  it('deve abrir e fechar os modais via instÃ¢ncias do Bootstrap', () => {
+    const show = jasmine.createSpy('show');
+    const hide = jasmine.createSpy('hide');
+    // O stub do Bootstrap precisa existir antes do primeiro cycle, quando
+    // ngAfterViewInit resolve o ViewChild e cria as instâncias dos modais.
+    (globalThis as any).bootstrap = {
+      Modal: class { show(): void { show(); } hide(): void { hide(); } },
+    };
+    try {
+      // ngOnInit é disparado pelo primeiro fixture.detectChanges() (zoneless).
+      fixture.detectChanges();
+      httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
+      fixture.autoDetectChanges();
+
+      component.abrirModalExcluir({ id: 1, name: 'Turma A' });
+      expect(show).toHaveBeenCalled();
+
+      component.confirmarExclusao();
+      httpMock
+        .expectOne(`${api_service}/director/classrooms/1`)
+        .flush(null);
+
+      expect(hide).toHaveBeenCalled();
+
+      component.abrirModalMensagem('Turma deletada com sucesso.');
+      expect(component.modalMensagem()).toBe('Turma deletada com sucesso.');
+      expect(show).toHaveBeenCalled();
+    } finally {
+      delete (globalThis as any).bootstrap;
+    }
   });
 });

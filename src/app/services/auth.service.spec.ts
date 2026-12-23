@@ -5,6 +5,7 @@ import { provideHttpClientTesting, HttpTestingController } from '@angular/common
 import { AuthService } from './auth.service';
 import { api_service } from './base-url';
 import { roleEnum } from '../types/role';
+import { EMPTY } from 'rxjs';
 
 const LOGIN_URL = `${api_service}/auth/login`;
 
@@ -190,6 +191,33 @@ describe('AuthService', () => {
 
       expect(next).not.toHaveBeenCalled();
       assertErrorCalledWith(error, 'Resposta de login inválida');
+    });
+
+    it('deve rejeitar resposta sem corpo (completa sem valores)', () => {
+      const service = injectService();
+      const error = jasmine.createSpy('error');
+
+      service.login('aluno@escola.com', 'senha123').subscribe({ error });
+      // flush(null) entrega um corpo nulo que passa pelo throwIfEmpty
+      // (que só rejeita complete() sem valores) e falha no parseCredentials.
+      httpTesting.expectOne(LOGIN_URL).flush(null);
+
+      expect(error).toHaveBeenCalled();
+      assertNoSideEffects(service);
+    });
+
+    it('deve rejeitar quando a resposta completa sem valor (throwIfEmpty)', () => {
+      const service = injectService();
+      const error = jasmine.createSpy('error');
+
+      // Redireciona o Observable do HttpClient para um stream vazio:
+      // isso exercita o factory do throwIfEmpty dentro de login().
+      spyOn(service['http'], 'post').and.returnValue(EMPTY);
+
+      service.login('aluno@escola.com', 'senha123').subscribe({ error });
+
+      assertErrorCalledWith(error, 'Resposta de login vazia');
+      assertNoSideEffects(service);
     });
   });
 

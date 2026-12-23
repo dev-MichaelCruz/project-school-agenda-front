@@ -73,6 +73,33 @@ describe('NotesService', () => {
       const req = httpMock.expectOne(`${api_service}/notes/student/1`);
       req.flush(dtos);
     });
+
+    it('usa lista vazia de imagens quando o DTO não as envia', () => {
+      const dtos = [
+        {
+          id: 11,
+          studentId: 1,
+          studentName: 'Ana',
+          authorId: 2,
+          authorName: 'Prof',
+          authorRole: 'TEACHER',
+          title: 'Sem imagens',
+          content: 'Conteúdo',
+          type: 'BEHAVIOR',
+          status: 'OPEN',
+          visibleToResponsible: false,
+          createdAt: '2026-01-01T12:00:00Z',
+          updatedAt: '2026-01-01T12:00:00Z',
+          images: undefined,
+        },
+      ];
+
+      service.list(1).subscribe((notas) => {
+        expect(notas[0].imagens).toEqual([]);
+      });
+
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush(dtos);
+    });
   });
 
   describe('create', () => {
@@ -87,6 +114,18 @@ describe('NotesService', () => {
       expect(req.request.body.get('title')).toBe('Anotação');
       expect(req.request.body.get('type')).toBe('BEHAVIOR');
       expect(req.request.body.get('visibleToResponsible')).toBe('true');
+      expect(req.request.body.get('images')).toBeNull();
+      req.flush(null);
+    });
+
+    it('anexa a imagem quando informada', () => {
+      const imagem = new File(['png'], 'foto.png', { type: 'image/png' });
+
+      service.create(1, 'Texto com imagem', false, imagem).subscribe();
+
+      const req = httpMock.expectOne(`${api_service}/notes`);
+      expect(req.request.body.get('visibleToResponsible')).toBe('false');
+      expect(req.request.body.get('images')).toBe(imagem);
       req.flush(null);
     });
   });

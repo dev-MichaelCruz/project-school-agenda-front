@@ -40,13 +40,14 @@ describe('DeletarFamilia', () => {
   });
 
   it('should load families on init', () => {
-    component.ngOnInit();
+    // ngOnInit é disparado pelo fixture.detectChanges() abaixo (zoneless).
+    fixture.detectChanges();
 
     const req = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/families');
     expect(req.request.method).toBe('GET');
     req.flush([
-      { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' },
-      { responsibleId: 2, name: 'Família Santos', email: 'santos@test.com' }
+      { responsibleId: 1, name: 'FamÃ­lia Silva', email: 'silva@test.com' },
+      { responsibleId: 2, name: 'FamÃ­lia Santos', email: 'santos@test.com' }
     ]);
 
     expect(component.estadoDados()).toBe('loaded');
@@ -54,7 +55,7 @@ describe('DeletarFamilia', () => {
   });
 
   it('should handle error when loading families fails', () => {
-    component.ngOnInit();
+    fixture.detectChanges();
 
     const req = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/families');
     req.flush('Erro ao carregar', { status: 500, statusText: 'Server Error' });
@@ -66,7 +67,7 @@ describe('DeletarFamilia', () => {
   // Filtering logic is tested indirectly through integration tests
 
   it('should open modal when clicking delete button', () => {
-    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as FamilyResponseDTO;
+    const mockFamilia = { responsibleId: 1, name: 'FamÃ­lia Silva', email: 'silva@test.com' } as FamilyResponseDTO;
     
     component.abrirModal(mockFamilia);
 
@@ -75,7 +76,7 @@ describe('DeletarFamilia', () => {
   });
 
   it('should delete family successfully', () => {
-    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as FamilyResponseDTO;
+    const mockFamilia = { responsibleId: 1, name: 'FamÃ­lia Silva', email: 'silva@test.com' } as FamilyResponseDTO;
     component.familiaSelecionada = mockFamilia;
 
     component.confirmarDelete();
@@ -85,11 +86,11 @@ describe('DeletarFamilia', () => {
     req.flush(null);
 
     expect(component.toastVisivel).toBe(true);
-    expect(component.toastMensagem).toContain('Família Silva');
+    expect(component.toastMensagem).toContain('FamÃ­lia Silva');
   });
 
   it('should handle error when deleting family fails', () => {
-    const mockFamilia = { responsibleId: 1, name: 'Família Silva', email: 'silva@test.com' } as FamilyResponseDTO;
+    const mockFamilia = { responsibleId: 1, name: 'FamÃ­lia Silva', email: 'silva@test.com' } as FamilyResponseDTO;
     component.familiaSelecionada = mockFamilia;
 
     component.confirmarDelete();
@@ -119,10 +120,44 @@ describe('DeletarFamilia', () => {
 
   it('should prevent duplicate loading requests', () => {
     component.estadoDados.set('loading');
-    
+
     component.carregarFamilias();
 
     // No request should be made when already loading
     httpMock.expectNone(() => true);
+  });
+
+  it('deve mostrar o modal via instÃ¢ncia Bootstrap ao abrir e escondÃª-lo apÃ³s excluir', () => {
+    const show = jasmine.createSpy('show');
+    const hide = jasmine.createSpy('hide');
+    // O stub do Bootstrap precisa existir antes do primeiro cycle, quando
+    // ngAfterViewInit resolve o ViewChild e cria a instância do modal.
+    // O stub encaminha show/hide para os spies do teste.
+    (globalThis as any).bootstrap = {
+      Modal: class { show(): void { show(); } hide(): void { hide(); } },
+    };
+    try {
+      // ngOnInit é disparado pelo primeiro fixture.detectChanges() (zoneless);
+      // ngAfterViewInit roda no cycle seguinte com autoDetectChanges.
+      fixture.detectChanges();
+      httpMock
+        .expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/families')
+        .flush([]);
+      fixture.autoDetectChanges();
+
+      const mockFamilia = { responsibleId: 1, name: 'FamÃ­lia Silva', email: 'silva@test.com' } as FamilyResponseDTO;
+      component.abrirModal(mockFamilia);
+      expect(show).toHaveBeenCalled();
+
+      component.confirmarDelete();
+      httpMock
+        .expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/families/1')
+        .flush(null);
+
+      expect(hide).toHaveBeenCalled();
+      expect(component.toastVisivel).toBe(true);
+    } finally {
+      delete (globalThis as any).bootstrap;
+    }
   });
 });
