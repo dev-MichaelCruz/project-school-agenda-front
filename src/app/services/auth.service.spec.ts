@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { api_service } from './base-url';
 import { roleEnum } from '../types/role';
 import { EMPTY } from 'rxjs';
+import { saveSession } from './session-storage';
 
 const LOGIN_URL = `${api_service}/auth/login`;
 
@@ -65,10 +66,10 @@ describe('AuthService', () => {
   }
 
   function assertNoSideEffects(service: AuthService): void {
-    expect(sessionStorage.getItem('token')).toBeNull();
-    expect(sessionStorage.getItem('role')).toBeNull();
+    expect(sessionStorage.getItem('session')).toBeNull();
     expect(service.isLoggedIn()).toBeFalse();
     expect(service.role()).toBeNull();
+    expect(service.session()).toBeNull();
   }
 
   // ── Testes ───────────────────────────────────────────────────────────────
@@ -86,23 +87,39 @@ describe('AuthService', () => {
     });
 
     it('deve restaurar a sessão a partir do sessionStorage', () => {
-      sessionStorage.setItem('token', 'abc123');
-      sessionStorage.setItem('role', roleEnum.TEACHER);
+      saveSession({ token: 'abc123', role: roleEnum.TEACHER });
 
       const service = injectService();
 
       expect(service.isLoggedIn()).toBeTrue();
       expect(service.role()).toBe(roleEnum.TEACHER);
+      expect(service.session()).toEqual({ token: 'abc123', role: roleEnum.TEACHER });
     });
 
     it('deve ignorar valores de role inválidos no sessionStorage', () => {
-      sessionStorage.setItem('token', 'abc123');
-      sessionStorage.setItem('role', 'hacker');
+      sessionStorage.setItem(
+        'session',
+        JSON.stringify({ token: 'abc123', role: 'hacker' }),
+      );
+      // (chave única 'session', payload com role fora do enum)
 
       const service = injectService();
 
       expect(service.isLoggedIn()).toBeFalse();
       expect(service.role()).toBeNull();
+    });
+
+    it('não deve considerar autenticado quando há role mas não há token', () => {
+      sessionStorage.setItem(
+        'session',
+        JSON.stringify({ role: roleEnum.TEACHER }),
+      );
+
+      const service = injectService();
+
+      expect(service.isLoggedIn()).toBeFalse();
+      expect(service.role()).toBeNull();
+      expect(service.session()).toBeNull();
     });
   });
 
@@ -125,10 +142,9 @@ describe('AuthService', () => {
 
       expect(error).not.toHaveBeenCalled();
       assertNextCalledWith(next, { token: 'tok-1', role: roleEnum.TEACHER });
-      expect(sessionStorage.getItem('token')).toBe('tok-1');
-      expect(sessionStorage.getItem('role')).toBe(roleEnum.TEACHER);
       expect(service.isLoggedIn()).toBeTrue();
       expect(service.role()).toBe(roleEnum.TEACHER);
+      expect(service.session()).toEqual({ token: 'tok-1', role: roleEnum.TEACHER });
     });
 
     it('deve aceitar token no campo "accessToken"', () => {
@@ -223,18 +239,17 @@ describe('AuthService', () => {
 
   describe('logout', () => {
     it('deve limpar o sessionStorage e os signals', () => {
-      sessionStorage.setItem('token', 'abc');
-      sessionStorage.setItem('role', roleEnum.TEACHER);
+      saveSession({ token: 'abc', role: roleEnum.TEACHER });
 
       const service = injectService();
       expect(service.isLoggedIn()).toBeTrue();
 
       service.logout();
 
-      expect(sessionStorage.getItem('token')).toBeNull();
-      expect(sessionStorage.getItem('role')).toBeNull();
+      expect(sessionStorage.getItem('session')).toBeNull();
       expect(service.isLoggedIn()).toBeFalse();
       expect(service.role()).toBeNull();
+      expect(service.session()).toBeNull();
     });
 
     it('deve ser idempotente quando já deslogado', () => {

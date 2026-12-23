@@ -10,15 +10,12 @@ import { roleEnum } from '../../../types/role';
 describe('Login', () => {
   let component: Login;
   let fixture: ComponentFixture<Login>;
-  let authMock: { login: jasmine.Spy; role: () => string | null };
+  let authMock: { login: jasmine.Spy };
   let navigateSpy: jasmine.Spy;
-  let currentRole: string | null;
 
   beforeEach(async () => {
-    currentRole = null;
     authMock = {
       login: jasmine.createSpy('login'),
-      role: () => currentRole,
     };
     navigateSpy = jasmine.createSpy('navigate').and.resolveTo(true);
 
@@ -52,7 +49,6 @@ describe('Login', () => {
     [roleEnum.RESPONSIBLE, '/responsavel/adicionar-anotacoes'],
   ] as const) {
     it(`should navigate to ${expectedRoute} route after login as ${role}`, () => {
-      currentRole = role;
       authMock.login.and.returnValue(of({ token: 'abc', role }));
 
       component.form.setValue({ email: 'a@b.com', password: '123456' });
@@ -62,16 +58,6 @@ describe('Login', () => {
       expect(navigateSpy).toHaveBeenCalledWith([expectedRoute]);
     });
   }
-
-  it('should navigate to home when role is unknown after login', () => {
-    currentRole = null;
-    authMock.login.and.returnValue(of({ token: 'abc' }));
-
-    component.form.setValue({ email: 'a@b.com', password: '123456' });
-    component.onSubmit();
-
-    expect(navigateSpy).toHaveBeenCalledWith(['/']);
-  });
 
   it('should show error message when login fails', () => {
     authMock.login.and.returnValue(throwError(() => new Error('401')));

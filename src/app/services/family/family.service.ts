@@ -39,6 +39,12 @@ export class FamilyService {
     );
   }
 
+  /** Invalida o cache (logout / troca de usuário). */
+  clearCache(): void {
+    this._families.set([]);
+    this._familiesLoaded.set(false);
+  }
+
   private setFamilies(families: readonly FamilyResponseDTO[]): void {
     this._families.set(families);
     this._familiesLoaded.set(true);

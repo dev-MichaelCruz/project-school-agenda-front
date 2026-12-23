@@ -36,9 +36,18 @@ describe('authInterceptor', () => {
     expect(req.headers.has('Authorization')).toBeFalse();
   });
 
-  it('should set Authorization header when a token exists', () => {
-    sessionStorage.setItem('token', 'abc123');
+  it('should set Authorization header when a session exists', () => {
+    sessionStorage.setItem(
+      'session',
+      JSON.stringify({ token: 'abc123', role: 'TEACHER' }),
+    );
     const req = run('/api/anything');
     expect(req.headers.get('Authorization')).toBe('Bearer abc123');
+  });
+
+  it('should not set Authorization header when the session has no token', () => {
+    sessionStorage.setItem('session', JSON.stringify({ role: 'TEACHER' }));
+    const req = run('/api/anything');
+    expect(req.headers.has('Authorization')).toBeFalse();
   });
 });

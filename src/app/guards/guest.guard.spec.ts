@@ -1,21 +1,28 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Router } from '@angular/router';
+import { Router, UrlTree } from '@angular/router';
 import { guestGuard } from './guest.guard';
 import { AuthService } from '../services/auth.service';
+import { roleEnum } from '../types/role';
 
 describe('guestGuard', () => {
-  let authSpy: { isLoggedIn: () => boolean };
-  let navigateSpy: jasmine.Spy;
+  let sessionSpy: { token: string; role: (typeof roleEnum)[keyof typeof roleEnum] } | null;
+  let authSpy: { session: () => typeof sessionSpy };
+  let createUrlTreeSpy: jasmine.Spy;
+  let routerSpy: { createUrlTree: typeof createUrlTreeSpy };
 
   beforeEach(() => {
-    navigateSpy = jasmine.createSpy('navigate').and.resolveTo(true);
-    authSpy = { isLoggedIn: () => false };
+    sessionSpy = null;
+    authSpy = { session: () => sessionSpy };
+    createUrlTreeSpy = jasmine
+      .createSpy('createUrlTree')
+      .and.callFake((segments: string[]) => `/${segments.join('/')}` as unknown as UrlTree);
+    routerSpy = { createUrlTree: createUrlTreeSpy as any };
 
     TestBed.configureTestingModule({
       providers: [
         { provide: AuthService, useValue: authSpy },
-        { provide: Router, useValue: { navigate: navigateSpy } },
+        { provide: Router, useValue: routerSpy },
         provideZonelessChangeDetection(),
       ],
     });
@@ -26,12 +33,13 @@ describe('guestGuard', () => {
 
   it('should allow access when not logged in', () => {
     expect(runGuard()).toBeTrue();
-    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(createUrlTreeSpy).not.toHaveBeenCalled();
   });
 
-  it('should redirect to cadastrar-familia when logged in', () => {
-    authSpy.isLoggedIn = () => true;
-    expect(runGuard()).toBeFalse();
-    expect(navigateSpy).toHaveBeenCalledWith(['/cadastrar-familia']);
+  it('redirects to the session role home via UrlTree when logged in', () => {
+    sessionSpy = { token: 'tok', role: roleEnum.RESPONSIBLE };
+    const result = runGuard();
+    expect(result).toEqual('//responsavel/adicionar-anotacoes' as unknown as UrlTree);
+    expect(createUrlTreeSpy).toHaveBeenCalledWith(['/responsavel/adicionar-anotacoes']);
   });
 });

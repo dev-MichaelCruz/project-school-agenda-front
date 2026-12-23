@@ -35,6 +35,12 @@ export class TeachersService {
     );
   }
 
+  /** Invalida o cache (logout / troca de usuário). */
+  clearCache(): void {
+    this._teachers.set([]);
+    this._teachersLoaded.set(false);
+  }
+
   private setTeachers(teachers: readonly TeacherResponseDTO[]): void {
     this._teachers.set(teachers);
     this._teachersLoaded.set(true);

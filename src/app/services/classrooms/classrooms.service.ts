@@ -49,6 +49,12 @@ export class ClassroomsService {
     );
   }
 
+  /** Invalida o cache (logout / troca de usuário). */
+  clearCache(): void {
+    this._classrooms.set([]);
+    this._classroomsLoaded.set(false);
+  }
+
   private setClassrooms(classrooms: readonly Classroom[]): void {
     this._classrooms.set(classrooms);
     this._classroomsLoaded.set(true);

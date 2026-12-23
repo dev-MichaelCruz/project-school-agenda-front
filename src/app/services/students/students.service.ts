@@ -33,6 +33,11 @@ export class StudentsService {
       );
   }
 
+  /** Invalida o cache (logout / troca de usuário). */
+  clearCache(): void {
+    this._students.set([]);
+  }
+
   /** Replaces the content of the students signal. */
   private setStudents(students: readonly Student[]): void {
     this._students.set(students);

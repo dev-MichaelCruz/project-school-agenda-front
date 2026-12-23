@@ -6,7 +6,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 
 import { Router } from '@angular/router';
 import { AuthService } from '../../../services/auth.service';
-import { roleEnum } from '../../../types/role';
+import { homeRouteForRole } from '../../../routing/role-redirect';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
 
@@ -39,17 +39,8 @@ export class Login {
     const { email, password } = this.form.getRawValue();
 
     this.auth.login(email!, password!).subscribe({
-      next: () => {
-        const role = this.auth.role();
-        if (role === roleEnum.DIRECTOR) {
-          this.router.navigate(['/cadastrar-familia']);
-        } else if (role === roleEnum.TEACHER) {
-          this.router.navigate(['/adicionar-anotacoes']);
-        } else if (role === roleEnum.RESPONSIBLE) {
-          this.router.navigate(['/responsavel/adicionar-anotacoes']);
-        } else {
-          this.router.navigate(['/']);
-        }
+      next: (session) => {
+        this.router.navigate([homeRouteForRole(session.role)]);
       },
       error: () => {
         this.error.set('Email ou senha inválidos');

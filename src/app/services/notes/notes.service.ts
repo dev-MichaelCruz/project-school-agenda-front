@@ -25,6 +25,11 @@ export class NotesService {
     );
   }
 
+  /** Invalida o cache (logout / troca de usuário). */
+  clearCache(): void {
+    this._notes.set([]);
+  }
+
   /** Cria uma anotação para um aluno (com imagem opcional). */
   create(
     studentId: number,
