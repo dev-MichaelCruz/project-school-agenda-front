@@ -4,6 +4,8 @@ import { Observable, map, tap } from 'rxjs';
 import { Student, StudentDTO } from '../../models/students.dto';
 import { StudentsByClassroomResponseDTO } from '../../models/classrooms.dto';
 import { api_service } from '../base-url';
+import { currentSessionToken } from '../session-storage';
+import { discardIfStaleSession } from '../current-session';
 
 @Injectable({ providedIn: 'root' })
 export class StudentsService {
@@ -17,7 +19,9 @@ export class StudentsService {
 
   /** Students linked to the logged-in responsible party. */
   myStudents(): Observable<Student[]> {
+    const originToken = currentSessionToken();
     return this.http.get<StudentDTO[]>(`${this.baseUrl}/students/my/responsible`).pipe(
+      discardIfStaleSession(originToken),
       map((dtos) => dtos.map((dto) => this.toStudent(dto))),
       tap((students) => this.setStudents(students)),
     );
@@ -25,9 +29,11 @@ export class StudentsService {
 
   /** Alunos vinculados a uma turma, buscados pelo id da turma. */
   getByClassroom(classroomId: number): Observable<Student[]> {
+    const originToken = currentSessionToken();
     return this.http
       .get<StudentsByClassroomResponseDTO>(`${this.baseUrl}/classrooms/${classroomId}/students`)
       .pipe(
+        discardIfStaleSession(originToken),
         map((res) => res.students.map((dto) => this.toStudent(dto))),
         tap((students) => this.setStudents(students)),
       );
@@ -38,7 +44,10 @@ export class StudentsService {
     this._students.set([]);
   }
 
-  /** Replaces the content of the students signal. */
+  /**
+   * Replaces the content of the students signal. O token de origem é
+   * revalidado aqui: respostas tardias de sessões anteriores são ignoradas.
+   */
   private setStudents(students: readonly Student[]): void {
     this._students.set(students);
   }

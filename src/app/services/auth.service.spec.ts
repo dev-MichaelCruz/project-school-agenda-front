@@ -7,6 +7,15 @@ import { api_service } from './base-url';
 import { roleEnum } from '../types/role';
 import { EMPTY } from 'rxjs';
 import { saveSession } from './session-storage';
+import { StudentsService } from './students/students.service';
+
+interface LoginResponse {
+  token?: string | number | object;
+  accessToken?: string;
+  access_token?: string;
+  role?: string;
+  user?: { role?: string };
+}
 
 const LOGIN_URL = `${api_service}/auth/login`;
 
@@ -258,6 +267,107 @@ describe('AuthService', () => {
       expect(() => service.logout()).not.toThrow();
       expect(service.isLoggedIn()).toBeFalse();
       expect(service.role()).toBeNull();
+    });
+
+    it('deve invalidar os caches de domínio ao sair', () => {
+      saveSession({ token: 'abc', role: roleEnum.DIRECTOR });
+
+      const students = TestBed.inject(StudentsService);
+      students.getByClassroom(1).subscribe();
+      httpTesting
+        .expectOne(`${api_service}/classrooms/1/students`)
+        .flush({ students: [] });
+      expect(students.students()).toBeDefined();
+
+      const service = injectService();
+      service.logout();
+
+      expect(students.students()).toEqual([]);
+    });
+  });
+
+  describe('troca de usuário', () => {
+    it('deve invalidar os caches da sessão anterior ao logar com outro usuário', () => {
+      // Sessão A já autenticada, com cache populate.
+      saveSession({ token: 'tok-a', role: roleEnum.DIRECTOR });
+
+      const students = TestBed.inject(StudentsService);
+      students.getByClassroom(1).subscribe();
+      httpTesting.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [
+          {
+            id: 7,
+            name: 'Aluno A',
+            birthDate: '2015-01-01',
+            gender: 'MALE',
+            classroomId: 1,
+            classroomName: 'Turma A',
+          },
+        ],
+      });
+      expect(students.students().length).toBe(1);
+
+      // Login com usuário B: cache da sessão A deve ser descartado.
+      const service = injectService();
+      performLogin(service, { token: 'tok-b', role: roleEnum.TEACHER });
+
+      expect(service.session()).toEqual({ token: 'tok-b', role: roleEnum.TEACHER });
+      expect(students.students()).toEqual([]);
+    });
+
+    it('deve manter caches ao renovar a mesma sessão (mesmo token)', () => {
+      saveSession({ token: 'tok-same', role: roleEnum.DIRECTOR });
+
+      const students = TestBed.inject(StudentsService);
+      students.getByClassroom(1).subscribe();
+      httpTesting.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [
+          {
+            id: 7,
+            name: 'Aluno A',
+            birthDate: '2015-01-01',
+            gender: 'MALE',
+            classroomId: 1,
+            classroomName: 'Turma A',
+          },
+        ],
+      });
+
+      const service = injectService();
+      performLogin(service, { token: 'tok-same', role: roleEnum.DIRECTOR });
+
+      expect(students.students().length).toBe(1);
+    });
+  });
+
+  describe('validação de token', () => {
+    const invalidTokens: [string, LoginResponse][] = [
+      ['token vazio', { token: '', role: roleEnum.TEACHER }],
+      ['token só com espaços', { token: '   ', role: roleEnum.TEACHER }],
+      ['token não-string', { token: 123, role: roleEnum.TEACHER }],
+      ['token objeto', { token: { value: 'x' }, role: roleEnum.TEACHER }],
+    ];
+    for (const [label, response] of invalidTokens) {
+      it(`deve rejeitar login com ${label}`, () => {
+        const service = injectService();
+        const { next, error } = performLogin(service, response);
+
+        expect(next).not.toHaveBeenCalled();
+        assertErrorCalledWith(error, 'Resposta de login inválida');
+        assertNoSideEffects(service);
+      });
+    }
+
+    it('deve aceitar token com conteúdo não vazio', () => {
+      const service = injectService();
+      const { next, error } = performLogin(service, {
+        token: 'eyJhbGciOiJIUzI1NiJ9.abc',
+        role: roleEnum.TEACHER,
+      });
+
+      expect(error).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalled();
+      expect(service.session()?.token).toBe('eyJhbGciOiJIUzI1NiJ9.abc');
     });
   });
 });

@@ -38,6 +38,14 @@ export function clearSession(): void {
   sessionStorage.removeItem(SESSION_STORAGE_KEY);
 }
 
+/**
+ * Identifica a sessão atual por token. Usado para descartar respostas HTTP
+ * (e 401s) pertencentes a sessões anteriores.
+ */
+export function currentSessionToken(): string | null {
+  return loadSession()?.token ?? null;
+}
+
 function isRole(value: unknown): value is Role {
   return (
     value === roleEnum.DIRECTOR ||

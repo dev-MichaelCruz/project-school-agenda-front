@@ -4,6 +4,7 @@ import { HttpHandlerFn, HttpRequest, HttpResponse } from '@angular/common/http';
 import { of } from 'rxjs';
 
 import { authInterceptor } from './auth-interceptor';
+import { api_service } from '../services/base-url';
 
 describe('authInterceptor', () => {
   let forwarded: HttpRequest<any> | null;
@@ -32,7 +33,7 @@ describe('authInterceptor', () => {
   });
 
   it('should not set Authorization header when there is no token', () => {
-    const req = run('/api/anything');
+    const req = run(`${api_service}/anything`);
     expect(req.headers.has('Authorization')).toBeFalse();
   });
 
@@ -41,13 +42,22 @@ describe('authInterceptor', () => {
       'session',
       JSON.stringify({ token: 'abc123', role: 'TEACHER' }),
     );
-    const req = run('/api/anything');
+    const req = run(`${api_service}/anything`);
     expect(req.headers.get('Authorization')).toBe('Bearer abc123');
+  });
+
+  it('should not set Authorization header for requests outside the API', () => {
+    sessionStorage.setItem(
+      'session',
+      JSON.stringify({ token: 'abc123', role: 'TEACHER' }),
+    );
+    const req = run('https://exemplo.com/fora-da-api');
+    expect(req.headers.has('Authorization')).toBeFalse();
   });
 
   it('should not set Authorization header when the session has no token', () => {
     sessionStorage.setItem('session', JSON.stringify({ role: 'TEACHER' }));
-    const req = run('/api/anything');
+    const req = run(`${api_service}/anything`);
     expect(req.headers.has('Authorization')).toBeFalse();
   });
 });

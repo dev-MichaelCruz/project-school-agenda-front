@@ -3,6 +3,8 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Note, NoteDTO } from '../../models/notes.dto';
 import { Observable, map, tap } from 'rxjs';
 import { api_service } from '../base-url';
+import { currentSessionToken } from '../session-storage';
+import { discardIfStaleSession } from '../current-session';
 
 const NOTE_DEFAULT_TITLE = 'Anotação';
 const NOTE_DEFAULT_TYPE = 'BEHAVIOR';
@@ -19,7 +21,9 @@ export class NotesService {
 
   /** Notes of a student. */
   list(studentId: number): Observable<Note[]> {
+    const originToken = currentSessionToken();
     return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
+      discardIfStaleSession(originToken),
       map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
       tap((notes) => this._notes.set(notes)),
     );

@@ -22,6 +22,11 @@ function isRole(value: unknown): value is Role {
   );
 }
 
+/** Token válido: string não vazia e sem espaços em branco. */
+function isValidToken(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly http = inject(HttpClient);
@@ -43,7 +48,7 @@ export class AuthService {
       .pipe(
         throwIfEmpty(() => new Error('Resposta de login vazia')),
         map((response) => this.parseCredentials(response)),
-        tap((session) => this.storeSession(session)),
+        tap((session) => this.startSession(session)),
       );
   }
 
@@ -57,14 +62,23 @@ export class AuthService {
     const token = response.token || response.accessToken || response.access_token;
     const role = response.role ?? response.user?.role;
 
-    if (!token || !isRole(role)) {
+    if (!isValidToken(token) || !isRole(role)) {
       throw new Error('Resposta de login inválida');
     }
 
     return { token, role };
   }
 
-  private storeSession(session: Session): void {
+  /** Instala uma nova sessão, invalidando caches e sinais da sessão anterior. */
+  private startSession(session: Session): void {
+    const previous = this._session();
+
+    if (previous && previous.token !== session.token) {
+      // Troca de usuário: descarta caches/domínio da sessão anterior.
+      this.endSession();
+      this.clearCaches.clear();
+    }
+
     saveSession(session);
     this._session.set(session);
   }

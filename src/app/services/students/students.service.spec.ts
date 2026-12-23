@@ -9,12 +9,15 @@ import {
 import { StudentsService } from './students.service';
 import { api_service } from '../base-url';
 import { StudentDTO } from '../../models/students.dto';
+import { saveSession } from '../session-storage';
+import { roleEnum } from '../../types/role';
 
 describe('StudentsService', () => {
   let service: StudentsService;
   let httpMock: HttpTestingController;
 
   beforeEach(() => {
+    sessionStorage.clear();
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
@@ -26,7 +29,10 @@ describe('StudentsService', () => {
     httpMock = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => httpMock.verify());
+  afterEach(() => {
+    httpMock.verify();
+    sessionStorage.clear();
+  });
 
   it('should be created', () => {
     expect(service).toBeTruthy();
@@ -93,6 +99,49 @@ describe('StudentsService', () => {
       });
 
       expect(service.students()).toEqual([{ id: 7, name: 'Aluno A', gender: 'M' }]);
+    });
+  });
+
+  describe('isolamento entre sessões', () => {
+    it('descarta respostas tardias de uma sessão anterior após logout', () => {
+      saveSession({ token: 'tok-old', role: roleEnum.RESPONSIBLE });
+
+      let emitted = 0;
+      service.myStudents().subscribe(() => emitted++);
+      const req = httpMock.expectOne(`${api_service}/students/my/responsible`);
+
+      // Sessão termina antes da resposta chegar.
+      sessionStorage.clear();
+      req.flush([]);
+
+      expect(emitted).toBe(0);
+      expect(service.students()).toEqual([]);
+    });
+
+    it('descarta respostas tardias de uma sessão anterior após troca de usuário', () => {
+      saveSession({ token: 'tok-old', role: roleEnum.RESPONSIBLE });
+
+      let emitted = 0;
+      service.myStudents().subscribe(() => emitted++);
+      const req = httpMock.expectOne(`${api_service}/students/my/responsible`);
+
+      saveSession({ token: 'tok-new', role: roleEnum.TEACHER });
+      req.flush([]);
+
+      expect(emitted).toBe(0);
+      expect(service.students()).toEqual([]);
+    });
+
+    it('aplica respostas da sessão atual', () => {
+      saveSession({ token: 'tok-current', role: roleEnum.RESPONSIBLE });
+
+      service.myStudents().subscribe();
+      const req = httpMock.expectOne(`${api_service}/students/my/responsible`);
+      req.flush([
+        { id: 1, name: 'Ana', gender: 'FEMALE', birthDate: '2015-01-01', classroomId: 2, classroomName: 'Turma A' },
+      ]);
+
+      expect(service.students()).toEqual([{ id: 1, name: 'Ana', gender: 'F' }]);
     });
   });
 });

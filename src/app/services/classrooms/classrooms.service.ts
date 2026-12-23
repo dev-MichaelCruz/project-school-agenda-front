@@ -3,6 +3,8 @@ import { HttpClient } from '@angular/common/http';
 import { Observable, map, tap } from 'rxjs';
 import { api_service } from '../base-url';
 import { Classroom, ClassroomDTO, ClassroomsResponseDTO } from '../../models/classrooms.dto';
+import { currentSessionToken } from '../session-storage';
+import { discardIfStaleSession } from '../current-session';
 
 @Injectable({ providedIn: 'root' })
 export class ClassroomsService {
@@ -18,7 +20,9 @@ export class ClassroomsService {
 
   /** Turmas do professor logado. */
   myClassrooms(): Observable<Classroom[]> {
+    const originToken = currentSessionToken();
     return this.http.get<ClassroomsResponseDTO>(`${this.baseUrl}/classrooms/my/teacher`).pipe(
+      discardIfStaleSession(originToken),
       map((res) => this.toClassrooms(res)),
       tap((classrooms) => this.setClassrooms(classrooms)),
     );
@@ -26,7 +30,9 @@ export class ClassroomsService {
 
   /** Todas as turmas (visão do diretor). */
   getAll(): Observable<Classroom[]> {
+    const originToken = currentSessionToken();
     return this.http.get<ClassroomDTO[]>(`${this.baseUrl}/director/classrooms`).pipe(
+      discardIfStaleSession(originToken),
       map((classrooms) => classrooms.map((dto) => this.toClassroom(dto))),
       tap((classrooms) => this.setClassrooms(classrooms)),
     );

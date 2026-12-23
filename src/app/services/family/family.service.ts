@@ -3,6 +3,8 @@ import { HttpClient } from '@angular/common/http';
 import { Observable, tap } from 'rxjs';
 import { api_service } from '../base-url';
 import { FamilyDTO, FamilyResponseDTO } from '../../models/family.dto';
+import { currentSessionToken } from '../session-storage';
+import { discardIfStaleSession } from '../current-session';
 
 @Injectable({ providedIn: 'root' })
 export class FamilyService {
@@ -23,7 +25,9 @@ export class FamilyService {
 
   /** Lists all families (director view). */
   list(): Observable<FamilyResponseDTO[]> {
+    const originToken = currentSessionToken();
     return this.http.get<FamilyResponseDTO[]>(`${this.baseUrl}/director/families`).pipe(
+      discardIfStaleSession(originToken),
       tap((families) => this.setFamilies(families ?? [])),
     );
   }
