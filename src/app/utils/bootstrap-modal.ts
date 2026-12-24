@@ -116,12 +116,18 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
   let fired = false;
   let cancelled = false;
 
+  // Elemento alvo capturado EXPLICITAMENTE no agendamento: o cleanup do
+  // cancelamento não pode ler `closingSerial.element`, que pode ter sido
+  // alterado ou limpo por outro beginModalClosing/release entre a criação
+  // do agendamento e o cancelamento — isso removeria o listener do elemento
+  // errado e deixaria um listener órfão (ou não removeria este).
+  const target = closingSerial.element;
+
   const run = (): void => {
     if (fired || cancelled) return;
     fired = true;
-    const element = closingSerial.element;
-    if (element) {
-      element.removeEventListener('hidden.bs.modal', onHidden);
+    if (target) {
+      target.removeEventListener('hidden.bs.modal', onHidden);
     }
     clearTimeout(safety);
     action();
@@ -135,17 +141,16 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
   // timeout do serial (350ms após beginModalClosing).
   const safety = setTimeout(run, 350);
 
-  const element = closingSerial.element;
-  if (element) {
-    element.addEventListener('hidden.bs.modal', onHidden);
+  if (target) {
+    target.addEventListener('hidden.bs.modal', onHidden);
   }
 
   return () => {
     if (fired) return;
     cancelled = true;
-    const el = closingSerial.element;
-    if (el) {
-      el.removeEventListener('hidden.bs.modal', onHidden);
+    // Remove o listener do MESMO elemento em que foi registrado.
+    if (target) {
+      target.removeEventListener('hidden.bs.modal', onHidden);
     }
     clearTimeout(safety);
   };

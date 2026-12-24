@@ -12,6 +12,7 @@ import { api_service } from '../../../services/base-url';
 import { NoteDTO } from '../../../models/notes.dto';
 import { saveSession } from '../../../services/session-storage';
 import { NotesService } from '../../../services/notes/notes.service';
+import { StudentsService } from '../../../services/students/students.service';
 
 function notaDTO(overrides: Partial<NoteDTO> & { id: number; content: string }): NoteDTO {
   return {
@@ -167,8 +168,9 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(req.request.method).toBe('PATCH');
     req.flush(null);
 
-    // Recarrega as anotações do aluno após marcar como lida.
-    httpMock.expectOne(`${api_service}/notes/student/5`).flush([]);
+    // A escrita bem-sucedida sincroniza o cache local de forma imutável
+    // (sem recarregar a lista do servidor): a nota aparece como lida.
+    expect(TestBed.inject(NotesService).notes().find((n) => n.id === 1)?.lida).toBeTrue();
   });
 
   it('should bloquear submit duplicado de marcarComoLida enquanto pendente', () => {
@@ -194,7 +196,8 @@ describe('VisualizarAnotacoesComponent', () => {
     httpMock.expectNone(`${api_service}/notes/1`);
 
     req.flush(null);
-    httpMock.expectOne(`${api_service}/notes/student/5`).flush([]);
+    // Sem recarga: o cache é sincronizado imutavelmente via syncStatus.
+    expect(TestBed.inject(NotesService).notes().find((n) => n.id === 1)?.lida).toBeTrue();
 
     expect(component.atualizandoLida()).toBeFalse();
   });
@@ -274,27 +277,43 @@ describe('VisualizarAnotacoesComponent', () => {
     }
   });
 
-  it('deve descartar resposta obsoleta de alunos ao selecionar nova turma', () => {
+  it('deve cancelar a requisição de alunos da turma A ao selecionar a turma B com A pendente', () => {
     saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
     authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
     fixture.detectChanges();
     httpMock.expectOne(`${api_service}/classrooms/my/teacher`).flush({ classrooms: [] });
 
+    // 1) Seleciona turma A e captura a requisição SEM responder (pendente).
     component.selecionarTurma({ id: 1, name: 'Turma A' });
+    const reqA = httpMock.expectOne(`${api_service}/classrooms/1/students`);
 
-    // Responde a primeira seleção e em seguida dispara a segunda. O
-    // switchMap garante que apenas a última requisição define o estado
-    // final: respostas obsoletas não sobrescrevem alunos/turma.
-    httpMock.expectOne(`${api_service}/classrooms/1/students`)
-      .flush({ students: [{ id: 5, name: 'Aluno A' }] });
-
+    // 2) Com A ainda pendente, seleciona a turma B. O switchMap desassina
+    //    a inscrição de A: a requisição fica CANCELADA de verdade.
     component.selecionarTurma({ id: 2, name: 'Turma B' });
-    const req = httpMock.expectOne(`${api_service}/classrooms/2/students`);
-    req.flush({ students: [{ id: 7, name: 'Aluno B' }] });
+    expect(reqA.cancelled).toBeTrue();
+
+    // 3) Responde apenas B e verifica o conteúdo REAL (IDs e nomes) —
+    //    não apenas o tamanho da lista.
+    const reqB = httpMock.expectOne(`${api_service}/classrooms/2/students`);
+    reqB.flush({
+      students: [
+        { id: 7, name: 'Aluno B1', gender: 'MALE' },
+        { id: 8, name: 'Aluno B2', gender: 'F' },
+      ],
+    });
     fixture.detectChanges();
 
     expect(component.turmaSelecionada()).toEqual({ id: 2, name: 'Turma B' });
-    expect(component.alunos().length).toBe(1);
+    expect(component.alunos()).toEqual([
+      { id: 7, name: 'Aluno B1', gender: 'M' },
+      { id: 8, name: 'Aluno B2', gender: 'F' },
+    ]);
+    // Conteúdo do cache do StudentsService: exatamente os alunos de B —
+    // dados de A nunca entraram no cache.
+    expect(TestBed.inject(StudentsService).students()).toEqual([
+      { id: 7, name: 'Aluno B1', gender: 'M' },
+      { id: 8, name: 'Aluno B2', gender: 'F' },
+    ]);
     expect(component.etapa()).toBe('aluno');
   });
 
@@ -350,5 +369,101 @@ describe('VisualizarAnotacoesComponent', () => {
     // O cache do NotesService não recebe dados obsoletos: o tap() só
     // executa se a resposta chegar, e ela foi cancelada.
     expect(TestBed.inject(NotesService).notes().length).toBe(0);
+  });
+
+  describe('marcar como lida — sincronização de dados vs. apresentação', () => {
+    beforeEach(() => {
+      saveSession({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+      authService['_session'].set({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+      fixture.detectChanges();
+      httpMock.expectOne(`${api_service}/students/my/responsible`).flush([
+        { id: 5, name: 'Aluno A', gender: 'MALE' },
+        { id: 6, name: 'Aluno B', gender: 'F' },
+      ]);
+      component.selecionarAluno({ id: 5, name: 'Aluno A' });
+      httpMock.expectOne(`${api_service}/notes/student/5`).flush([
+        notaDTO({ id: 1, content: 'Nota A1', authorRole: 'TEACHER' }),
+      ]);
+      component.selecionar(1);
+    });
+
+    it('deve manter o cache consistente quando o detalhe é fechado antes da resposta', () => {
+      // Dispara a escrita e fecha o detalhe ANTES da resposta.
+      component.marcarComoLida();
+      const req = httpMock.expectOne(`${api_service}/notes/1`);
+      component.fecharView();
+
+      req.flush(null);
+
+      // DADOS sincronizados mesmo sem contexto: a nota está lida na lista.
+      expect(TestBed.inject(NotesService).notes().find((n) => n.id === 1)?.lida).toBeTrue();
+      // O fechamento NÃO é reaberto automaticamente pela resposta.
+      expect(component.selecionadaId()).toBeNull();
+      expect(component.anotacaoSelecionada()).toBeNull();
+    });
+
+    it('deve sincronizar o cache sem abrir feedback sobre a seleção de outro aluno', () => {
+      // Dispara a escrita para a nota de A e troca para o aluno B com a
+      // escrita A AINDA pendente. Como a troca de contexto é bloqueada
+      // durante escrita pendente, o contexto de A permanece válido até a
+      // resposta — o sucesso abre o feedback correto e não corrompe B.
+      component.marcarComoLida();
+      const req = httpMock.expectOne(`${api_service}/notes/1`);
+      expect(component.atualizandoLida()).toBeTrue();
+
+      // Troca de contexto bloqueada enquanto a escrita está pendente.
+      component.selecionarAluno({ id: 6, name: 'Aluno B' });
+      expect(component.alunoSelecionado()?.id).toBe(5);
+      httpMock.expectNone(`${api_service}/notes/student/6`);
+
+      req.flush(null);
+      fixture.detectChanges();
+
+      // Contexto de A permaneceu: o feedback de sucesso é legítimo.
+      expect(TestBed.inject(NotesService).notes().find((n) => n.id === 1)?.lida).toBeTrue();
+      expect(component.atualizandoLida()).toBeFalse();
+
+      // Agora a escrita terminou: a troca para B é permitida e B carrega
+      // intacto (a resposta de A não interfere em nenhum dado de B).
+      component.selecionarAluno({ id: 6, name: 'Aluno B' });
+      httpMock.expectOne(`${api_service}/notes/student/6`).flush([
+        notaDTO({ id: 2, content: 'Nota B1', studentId: 6, studentName: 'Aluno B', authorRole: 'TEACHER' }),
+      ]);
+      component.selecionar(2);
+      fixture.detectChanges();
+
+      expect(component.alunoSelecionado()?.id).toBe(6);
+      expect(component.selecionadaId()).toBe(2);
+      expect(component.anotacaoSelecionada()?.texto).toBe('Nota B1');
+      expect(TestBed.inject(NotesService).notes().find((n) => n.id === 2)?.lida).toBeFalse();
+    });
+
+    it('não deve atualizar o cache quando a escrita falha', () => {
+      component.marcarComoLida();
+      const req = httpMock.expectOne(`${api_service}/notes/1`);
+      req.flush('Erro', { status: 500, statusText: 'Server Error' });
+
+      // Falha HTTP: o cache NÃO é atualizado incorretamente.
+      expect(TestBed.inject(NotesService).notes().find((n) => n.id === 1)?.lida).toBeFalse();
+      // A flag de submit duplicado é limpa no erro.
+      expect(component.atualizandoLida()).toBeFalse();
+    });
+
+    it('deve transicionar loading → loaded após atualização manual', () => {
+      expect(component.estadoAnotacoes()).toBe('loaded');
+
+      component.atualizarAnotacoes();
+      expect(component.estadoAnotacoes()).toBe('loading');
+
+      httpMock.expectOne(`${api_service}/notes/student/5`).flush([
+        notaDTO({ id: 1, content: 'Nota A1 v2', authorRole: 'TEACHER' }),
+      ]);
+      fixture.detectChanges();
+
+      expect(component.estadoAnotacoes()).toBe('loaded');
+      // Não re-navegou: segue na lista com a mesma seleção.
+      expect(component.etapa()).toBe('lista');
+      expect(component.selecionadaId()).toBe(1);
+    });
   });
 });

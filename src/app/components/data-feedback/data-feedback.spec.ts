@@ -50,8 +50,9 @@ describe('DataFeedback', () => {
   it('should show timeout message with retry button', () => {
     const f = setup('timeout');
     const el = f.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Sem dados encontrados.');
     expect(el.textContent).toContain('O tempo de espera se esgotou.');
+    // A mensagem de estado vazio não deve aparecer em caso de timeout.
+    expect(el.textContent).not.toContain('Sem dados encontrados.');
     expect(el.querySelector('.data-feedback')?.getAttribute('role')).toBe('status');
     el.querySelector<HTMLButtonElement>('button')!.click();
     expect(host.onRetry).toHaveBeenCalled();

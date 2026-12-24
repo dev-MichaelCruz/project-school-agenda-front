@@ -66,6 +66,22 @@ export class NotesService {
     });
   }
 
+  /**
+   * Sincroniza o status de uma anotação no cache LOCAL de forma imutável.
+   * Usado após uma escrita bem-sucedida para que a lista reflita o novo
+   * estado mesmo sem recarregar do servidor — a escrita não é cancelada
+   * quando o usuário fecha o detalhe, então o cache precisa acompanhar.
+   */
+  syncStatus(noteId: number, status: 'OPEN' | 'RESOLVED'): void {
+    this._notes.update((notes) =>
+      notes.map((note) =>
+        note.id === noteId
+          ? { ...note, lida: status === 'RESOLVED', raw: { ...note.raw, status } }
+          : note,
+      ),
+    );
+  }
+
   /** Ponto único de conversão DTO → model do app. */
   private toNote(dto: NoteDTO): Note {
     return {

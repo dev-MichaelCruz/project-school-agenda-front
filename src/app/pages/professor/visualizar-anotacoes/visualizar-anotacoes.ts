@@ -148,13 +148,6 @@ export class VisualizarAnotacoesComponent {
    */
   private readonly cancelamentoLeitura$ = new Subject<void>();
 
-  /**
-   * Guarda de contexto da escrita "marcar como lida": capturado antes da
-   * chamada HTTP para que a resposta nunca atue fora do contexto de origem
-   * (aluno + nota), mesmo que o usuário tenha retornado no meio do caminho.
-   */
-  private contextoLeitura: { alunoId: number; notaId: number } | null = null;
-
   constructor() {
 
     effect(() => {
@@ -307,11 +300,13 @@ export class VisualizarAnotacoesComponent {
   });
 
   selecionarTurma(turma: Classroom): void {
-
     this.turmaSelecionada.set(turma);
     this.alunoSelecionado.set(null);
     this.busca.set('');
 
+    // Estado de loading já na entrada da seleção: o feedback é visível
+    // imediatamente entre a seleção da turma e a resposta dos alunos.
+    this.estadoAlunos.set('loading');
     // switchMap: uma nova seleção cancela a requisição obsoleta anterior.
     this.carregarAlunos$.next(turma.id);
   }
@@ -357,8 +352,8 @@ export class VisualizarAnotacoesComponent {
     if (!aluno) return;
 
     // Recarga manual: mesmo fluxo da seleção, mas sem re-navegar. O estado
-    // 'loading' é definido dentro do switchMap — o fluxo completo
-    // (loading → loaded) é garantido pelo subscribe único.
+    // 'loading' é definido aqui na entrada do fluxo (e o subscribe único
+    // garante a transição completa loading → loaded).
     this.estadoAnotacoes.set('loading');
     this.carregarAnotacoes$.next(aluno.id);
   }
@@ -442,30 +437,34 @@ export class VisualizarAnotacoesComponent {
     this.atualizandoLida.set(true);
 
     // Contexto capturado ANTES da chamada: a escrita não é cancelada (o
-    // servidor pode ter processado), mas seus efeitos (recarga, feedback)
-    // só ocorrem se o contexto de origem ainda for o atual.
+    // servidor pode ter processado), mas seus efeitos de FEEDBACK/navegação
+    // só ocorrem se o contexto de origem ainda for o atual. Os dados (cache)
+    // são sincronizados em todo sucesso — a anotação foi resolvida no
+    // servidor, o cache local precisa acompanhar.
     const contexto = { alunoId: aluno.id, notaId: nota.id };
-    this.contextoLeitura = contexto;
 
     this.notesService
       .setStatus(nota.raw, 'RESOLVED')
       .pipe(
         take(1),
+        // Flag de submit duplicado limpa em sucesso, erro e cancelamento
+        // (finalize roda com takeUntilDestroyed também na destruição).
         finalize(() => {
           this.atualizandoLida.set(false);
-          this.contextoLeitura = null;
         }),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
 
         next: () => {
+          // DADOS antes da apresentação: a escrita bem-sucedida atualiza o
+          // cache do service mesmo se o detalhe já foi fechado. Sem essa
+          // sincronização, a anotação permaneceria "não lida" na lista.
+          this.notesService.syncStatus(contexto.notaId, 'RESOLVED');
 
+          // FEEDBACK/navegação: só se o contexto de origem ainda for o
+          // atual — o sucesso de A nunca abre modal sobre a seleção de B.
           if (!this.contextoAindaValido(contexto)) return;
-
-          // Recarrega do service — o signal compartilhado é a única fonte
-          // da verdade, sem cópias locais para sincronizar.
-          this.recarregarPorAlunoAtual();
 
           this.abrirModal(
             'Sucesso',
@@ -488,8 +487,8 @@ export class VisualizarAnotacoesComponent {
 
   /**
    * Verifica se o contexto capturado antes da escrita ainda é o atual
-   * (mesmo aluno e mesma nota). Evita que a resposta de uma escrita para o
-   * aluno A abra feedback ou recarregue dados de um contexto B.
+   * (mesmo aluno e mesma nota, ainda na etapa de lista). Usado apenas para
+   * efeitos de apresentação (modal de feedback) — nunca para os dados.
    */
   private contextoAindaValido(contexto: { alunoId: number; notaId: number }): boolean {
     const aluno = this.alunoSelecionado();
@@ -499,11 +498,6 @@ export class VisualizarAnotacoesComponent {
       nota?.id === contexto.notaId &&
       this.etapa() === 'lista'
     );
-  }
-
-  private recarregarPorAlunoAtual(): void {
-    const aluno = this.alunoSelecionado();
-    if (aluno) this.carregarAnotacoes$.next(aluno.id);
   }
 
   abrirModal(titulo: string, mensagem: string): void {

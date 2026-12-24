@@ -188,13 +188,18 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
   /**
    * Fecha o modal de confirmação. Se houver abertura agendada (open()
    * chamado antes de show() disparar), cancela o agendamento em vez de
-   * chamar hide() em um modal que nunca abriu. Durante operação pendente o
-   * fechamento é bloqueado: o modal continua visível até a operação
-   * terminar (sucesso fecha via close(), erro mantém com mensagem inline).
+   * chamar hide() em um modal que nunca abriu.
+   *
+   * O bloqueio de fechamento é EXCLUSIVO do caminho do usuário (ESC,
+   * backdrop, botão X e "Cancelar") — implementado pela diretiva
+   * `appAccessibleModal` via `fecharBloqueado`, que cancela o
+   * `hide.bs.modal` no capture phase. `close()` é o fechamento
+   * programático autorizado após sucesso: ele NÃO pode ser bloqueado pelo
+   * input `pending`, pois o pai chama `excluindo.set(false)` e `close()`
+   * no mesmo tick síncrono — o novo valor do input ainda não propagou, e
+   * bloquear aqui impediria o fechamento (bug de produção).
    */
   close(): void {
-    if (this.pending()) return;
-
     if (this.cancelScheduledOpen) {
       this.cancelScheduledOpen();
       this.cancelScheduledOpen = undefined;

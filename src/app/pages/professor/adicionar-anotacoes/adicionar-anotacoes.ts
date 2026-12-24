@@ -121,13 +121,6 @@ export class AdicionarAnotacoes {
    */
   private readonly cancelamentoAlunos$ = new Subject<void>();
 
-  /**
-   * Guarda de contexto da escrita: capturado ANTES da chamada HTTP para que
-   * a resposta de um salvamento iniciado para um aluno nunca limpe o
-   * formulário, avance etapa ou abra feedback fora do contexto atual.
-   */
-  private contextoSalvamento: { alunoId: number } | null = null;
-
   constructor() {
     this.carregarAlunos$.pipe(
       switchMap((origem) => {
@@ -300,7 +293,6 @@ export class AdicionarAnotacoes {
     // para o aluno A nunca limpa o formulário ou abre feedback se, ao
     // responder, a tela já estiver em outro aluno/etapa.
     const contexto = { alunoId: aluno.id };
-    this.contextoSalvamento = contexto;
     // Navegação bloqueada durante escrita pendente: o contexto capturado
     // acima só pode permanecer válido enquanto esta tela estiver ativa.
 
@@ -314,9 +306,10 @@ export class AdicionarAnotacoes {
       visibleToResponsible,
       dados.imagem).pipe(
         take(1),
+        // Flag limpa em sucesso, erro e destruição (finalize com
+        // takeUntilDestroyed também cobre o cancelamento na destruição).
         finalize(() => {
           this.salvando.set(false);
-          this.contextoSalvamento = null;
         }),
         takeUntilDestroyed(this.destroyRef),
       ).subscribe({
@@ -343,17 +336,6 @@ export class AdicionarAnotacoes {
    */
   private contextoAindaValido(contexto: { alunoId: number }): boolean {
     return this.etapa() === 'form' && this.alunoSelecionado()?.id === contexto.alunoId;
-  }
-
-  /**
-   * Verifica se o contexto capturado antes da escrita ainda é o contexto
-   * atual da tela. Nunca cancela a escrita (o servidor pode ter
-   * processado), mas impede efeitos colaterais fora do contexto de origem.
-   */
-  private contextoAtual(contexto: { alunoId: number } | null): boolean {
-    if (!contexto) return false;
-    const aluno = this.alunoSelecionado();
-    return this.etapa() === 'form' && aluno?.id === contexto.alunoId;
   }
 
   abrirModal(titulo: string, mensagem: string): void {

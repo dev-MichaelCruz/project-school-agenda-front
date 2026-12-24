@@ -15,7 +15,6 @@ import { DataLoadState } from '../../utils/data-load-state';
         <span class="spinner-border text-primary" aria-hidden="true"></span>
         <p>Carregando dados...</p>
       } @else if (state() === 'timeout') {
-        <p>Sem dados encontrados.</p>
         <p class="text-muted small">O tempo de espera se esgotou. Tente novamente.</p>
         <button type="button" class="btn btn-outline-primary" (click)="retry.emit()">
           Tentar novamente

@@ -1,4 +1,4 @@
-import { Component, provideZonelessChangeDetection, ViewChild } from '@angular/core';
+import { Component, provideZonelessChangeDetection, signal, ViewChild } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ConfirmModal } from './confirm-modal';
@@ -112,6 +112,103 @@ describe('Modais compartilhados — sequência real', () => {
       confirmElement.dispatchEvent(new Event('hide.bs.modal'));
       otherElement.dispatchEvent(new Event('hidden.bs.modal'));
       expect(calls).not.toContain('show');
+    });
+  });
+
+  describe('fechamento programático autorizado após exclusão', () => {
+    let fixture: ComponentFixture<HostComponent>;
+
+    @Component({
+      imports: [ConfirmModal, StatusModal],
+      template: `
+        <app-confirm-modal #confirm [pending]="pending()" [erro]="erro()" (confirmed)="confirmar()">
+          Fechar o registro?
+        </app-confirm-modal>
+        <app-status-modal #status />
+      `,
+    })
+    class HostComponent {
+      readonly pend = signal(false);
+      readonly erroSignal = signal('');
+
+      pending = () => this.pend();
+      erro = () => this.erroSignal();
+
+      @ViewChild('confirm', { static: true }) confirm?: ConfirmModal;
+      @ViewChild('status', { static: true }) status?: StatusModal;
+
+      confirmar(): void {
+        // Simula o pai: marca pendente e dispara a "resposta HTTP".
+        this.pend.set(true);
+      }
+    }
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        imports: [HostComponent],
+        providers: [provideZonelessChangeDetection()],
+      }).compileComponents();
+
+      installFakeBootstrap();
+      fixture = TestBed.createComponent(HostComponent);
+      fixture.detectChanges();
+    });
+
+    it('deve fechar após sucesso: pending=false e close() no mesmo tick síncrono', () => {
+      const host = fixture.nativeElement as HTMLElement;
+      const confirmElement = host.querySelector('app-confirm-modal .modal') as HTMLElement;
+      const statusElement = host.querySelector('app-status-modal .modal') as HTMLElement;
+
+      const hostComponent = fixture.componentInstance;
+      const confirmModal = hostComponent.confirm as ConfirmModal;
+      const statusModal = hostComponent.status as StatusModal;
+
+      // Abre com pending=false (fluxo real: pai chama open() sem exclusão).
+      confirmModal.open();
+      expect(calls).toEqual(['show']);
+
+      // Usuário confirma → pai marca pending=true e roda detectChanges
+      // (reproduz o estado durante a requisição HTTP pendente).
+      hostComponent.confirmar();
+      fixture.detectChanges();
+      expect(confirmModal.pending()).toBeTrue();
+
+      // Resposta HTTP bem-sucedida: pai define pending=false e chama
+      // close() IMEDIATAMENTE — o novo valor do input ainda não propagou
+      // dentro do mesmo tick. O close() NÃO pode ser bloqueado.
+      hostComponent.pend.set(false);
+      confirmModal.close();
+      expect(calls).toEqual(['show', 'hide']);
+
+      // Ciclo de fechamento real do Bootstrap.
+      confirmElement.dispatchEvent(new Event('hide.bs.modal'));
+      confirmElement.dispatchEvent(new Event('hidden.bs.modal'));
+      expect(confirmModal.visivel()).toBeFalse();
+
+      // Modal de sucesso abre depois (após hidden da confirmação).
+      statusModal.open('Sucesso', 'Registro excluído.');
+      expect(calls).toEqual(['show', 'hide', 'show']);
+      expect(statusModal.visivel()).toBeTrue();
+      void statusElement;
+    });
+
+    it('deve manter a confirmação aberta com mensagem após erro HTTP', () => {
+      const hostComponent = fixture.componentInstance;
+      const confirmModal = hostComponent.confirm as ConfirmModal;
+
+      confirmModal.open();
+      hostComponent.confirmar();
+      fixture.detectChanges();
+
+      // Resposta de erro: pai limpa pending e EXIBE a mensagem — o modal
+      // permanece aberto (o pai não chama close() no erro).
+      hostComponent.pend.set(false);
+      hostComponent.erroSignal.set('Não foi possível excluir. Tente novamente.');
+      fixture.detectChanges();
+
+      expect(confirmModal.visivel()).toBeTrue();
+      expect(calls).toEqual(['show']);
+      expect(confirmModal.erro()).toBe('Não foi possível excluir. Tente novamente.');
     });
   });
 });

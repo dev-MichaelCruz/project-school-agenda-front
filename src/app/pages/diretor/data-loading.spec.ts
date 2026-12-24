@@ -94,7 +94,7 @@ function testLoading<T extends { estadoDados: WritableSignal<DataLoadState> }>(
       expect(content()).not.toContain('Carregando dados...');
     });
 
-    it('aguarda o timeout antes de mostrar o estado vazio e permitir nova tentativa', () => {
+    it('aguarda o timeout antes de mostrar o estado de erro e permitir nova tentativa', () => {
       jasmine.clock().tick(DATA_LOAD_TIMEOUT_MS - 1);
       fixture.detectChanges();
       expect(content()).toContain('Carregando dados...');
@@ -102,7 +102,9 @@ function testLoading<T extends { estadoDados: WritableSignal<DataLoadState> }>(
 
       jasmine.clock().tick(1);
       fixture.detectChanges();
-      expect(content()).toContain('Sem dados encontrados.');
+      // Timeout mostra apenas a mensagem de tempo esgotado, nunca a de
+      // estado vazio — esta deve aparecer só após resposta vazia bem-sucedida.
+      expect(content()).not.toContain('Sem dados encontrados.');
       expect(content()).toContain('O tempo de espera se esgotou.');
       expect(content()).toContain('Tentar novamente');
       expect(requests[0].observers.length).toBe(0);
