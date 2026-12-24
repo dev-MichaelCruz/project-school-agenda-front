@@ -96,5 +96,37 @@ describe('TeachersService', () => {
 
       expect(service.teachers().map((t) => t.teacherId)).toEqual([2]);
     });
+
+    it('remove exatamente o professor do id solicitado, preservando os demais', () => {
+      service.list().subscribe();
+      const professores = [
+        { teacherId: 10, name: 'Prof X', email: 'x@test.com', userId: 1, classrooms: [] },
+        { teacherId: 20, name: 'Prof Y', email: 'y@test.com', userId: 2, classrooms: [] },
+        { teacherId: 30, name: 'Prof Z', email: 'z@test.com', userId: 3, classrooms: [] },
+      ];
+      httpMock
+        .expectOne(`${api_service}/director/teachers`)
+        .flush(professores);
+
+      service.remove(20).subscribe();
+      httpMock.expectOne(`${api_service}/director/teachers/20`).flush(null);
+
+      // Verificação por CONTEÚDO e IDs (não apenas tamanho): a exclusão
+      // remove exatamente o professor pedido e mantém os outros intactos.
+      expect(service.teachers().map((t) => t.teacherId)).toEqual([10, 30]);
+      expect(service.teachers().find((t) => t.teacherId === 20)).toBeUndefined();
+    });
+
+    it('clearCache zera o cache de professores', () => {
+      service.list().subscribe();
+      httpMock
+        .expectOne(`${api_service}/director/teachers`)
+        .flush([{ teacherId: 1, name: 'Prof A', email: 'a@test.com', userId: 1, classrooms: [] }]);
+      expect(service.teachers().length).toBe(1);
+
+      service.clearCache();
+      expect(service.teachers()).toEqual([]);
+      expect(service.teachersLoaded()).toBeFalse();
+    });
   });
 });

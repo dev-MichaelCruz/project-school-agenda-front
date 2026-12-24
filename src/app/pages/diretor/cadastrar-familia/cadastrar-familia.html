@@ -100,7 +100,7 @@
       <app-data-feedback
         [state]="estadoTurmas()"
         [emptyMessage]="classrooms().length === 0 ? 'Nenhuma turma cadastrada.' : 'Sem dados encontrados.'"
-        (retry)="recarregarTurmas()"
+        (retry)="carregarTurmas()"
       />
 
       @for (crianca of children.controls; track $index) {

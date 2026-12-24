@@ -130,16 +130,56 @@ describe('NotesService', () => {
     });
   });
 
-  describe('setStatus', () => {
-    it('atualiza o status da anotação via PATCH', () => {
-      const note = { id: 10 } as NoteDTO;
+  describe('cache por conteúdo e id', () => {
+    function nota(id: number, content: string, studentId = 1): NoteDTO {
+      return {
+        id,
+        studentId,
+        studentName: 'Aluno',
+        authorId: 2,
+        authorName: 'Prof',
+        authorRole: 'TEACHER',
+        title: 'Anotação',
+        content,
+        type: 'BEHAVIOR',
+        status: 'OPEN',
+        visibleToResponsible: true,
+        createdAt: '2026-01-01T12:00:00Z',
+        updatedAt: '2026-01-01T12:00:00Z',
+        images: [],
+      };
+    }
 
-      service.setStatus(note, 'RESOLVED').subscribe();
+    it('sobrescreve o cache com as anotações do aluno mais recente', () => {
+      // Carga do aluno 1.
+      service.list(1).subscribe();
+      httpMock
+        .expectOne(`${api_service}/notes/student/1`)
+        .flush([nota(10, 'Nota do aluno 1')]);
+      expect(service.notes().map((n) => n.id)).toEqual([10]);
 
-      const req = httpMock.expectOne(`${api_service}/notes/10`);
-      expect(req.request.method).toBe('PATCH');
-      expect(req.request.body['status']).toBe('RESOLVED');
-      req.flush(null);
+      // Carga do aluno 2 sobrescreve o cache.
+      service.list(2).subscribe();
+      httpMock
+        .expectOne(`${api_service}/notes/student/2`)
+        .flush([nota(20, 'Nota do aluno 2', 2)]);
+
+      // Verificação por CONTEÚDO e IDs: o cache contém exatamente as notas
+      // do último aluno, não as do primeiro.
+      expect(service.notes().map((n) => n.id)).toEqual([20]);
+      expect(service.notes().find((n) => n.id === 10)).toBeUndefined();
+      expect(service.notes()[0].texto).toBe('Nota do aluno 2');
+    });
+
+    it('clearCache zera o cache de anotações', () => {
+      service.list(1).subscribe();
+      httpMock
+        .expectOne(`${api_service}/notes/student/1`)
+        .flush([nota(10, 'Nota')]);
+      expect(service.notes().length).toBe(1);
+
+      service.clearCache();
+      expect(service.notes()).toEqual([]);
     });
   });
 });

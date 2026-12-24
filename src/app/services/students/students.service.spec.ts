@@ -144,4 +144,50 @@ describe('StudentsService', () => {
       expect(service.students()).toEqual([{ id: 1, name: 'Ana', gender: 'F' }]);
     });
   });
+
+  describe('cache por conteúdo e id', () => {
+    it('sobrescreve o cache com os alunos da turma mais recente', () => {
+      saveSession({ token: 'tok-cache', role: roleEnum.TEACHER });
+
+      // Carga da turma A.
+      service.getByClassroom(1).subscribe();
+      httpMock.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [{
+          id: 5, name: 'Aluno A', birthDate: '2015-01-01',
+          gender: 'MALE', classroomId: 1, classroomName: 'Turma A',
+        }],
+      });
+      expect(service.students().map((s) => s.id)).toEqual([5]);
+
+      // Carga da turma B sobrescreve o cache com o conteúdo de B.
+      service.getByClassroom(2).subscribe();
+      httpMock.expectOne(`${api_service}/classrooms/2/students`).flush({
+        students: [{
+          id: 7, name: 'Aluno B', birthDate: '2014-05-05',
+          gender: 'FEMALE', classroomId: 2, classroomName: 'Turma B',
+        }],
+      });
+
+      // Verificação por CONTEÚDO e IDs: o cache contém exatamente os alunos
+      // da última turma, não os da anterior.
+      expect(service.students().map((s) => s.id)).toEqual([7]);
+      expect(service.students().find((s) => s.id === 5)).toBeUndefined();
+    });
+
+    it('clearCache zera o cache de alunos', () => {
+      saveSession({ token: 'tok-clear', role: roleEnum.TEACHER });
+
+      service.getByClassroom(1).subscribe();
+      httpMock.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [{
+          id: 5, name: 'Aluno A', birthDate: '2015-01-01',
+          gender: 'MALE', classroomId: 1, classroomName: 'Turma A',
+        }],
+      });
+      expect(service.students().length).toBe(1);
+
+      service.clearCache();
+      expect(service.students()).toEqual([]);
+    });
+  });
 });

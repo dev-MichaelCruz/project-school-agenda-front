@@ -71,6 +71,23 @@ describe('extractErrorMessage', () => {
     expect(extractErrorMessage({ error: { message: 'Falha' } }, fallback)).toBe('Falha');
   });
 
+  it('aceita objeto plano raiz com campo message', () => {
+    expect(extractErrorMessage({ message: 'Falha' }, fallback)).toBe('Falha');
+  });
+
+  it('aceita objeto plano raiz com array errors', () => {
+    expect(extractErrorMessage({ errors: ['A', 'B'] }, fallback)).toBe('A, B');
+  });
+
+  it('usa o fallback para objeto plano raiz sem campos conhecidos', () => {
+    expect(extractErrorMessage({ code: 500 }, fallback)).toBe(fallback);
+  });
+
+  it('usa o fallback quando error aninhado não é um corpo suportado', () => {
+    expect(extractErrorMessage({ error: 42 }, fallback)).toBe(fallback);
+    expect(extractErrorMessage({ error: [] }, fallback)).toBe(fallback);
+  });
+
   it('aceita string direta não vazia como mensagem (contrato documentado)', () => {
     expect(extractErrorMessage('Falha de validação', fallback)).toBe('Falha de validação');
   });
@@ -81,6 +98,8 @@ describe('extractErrorMessage', () => {
   });
 
   it('usa o fallback para Error nativo genérico (Network Error)', () => {
+    // Contrato documentado: a mensagem genérica do navegador ("Network Error")
+    // polui a UI e é descartada; apenas mensagens específicas de Error passam.
     expect(extractErrorMessage(new Error('Network Error'), fallback)).toBe(fallback);
   });
 

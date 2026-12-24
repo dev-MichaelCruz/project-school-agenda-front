@@ -11,6 +11,7 @@ import { roleEnum } from '../../../types/role';
 import { api_service } from '../../../services/base-url';
 import { NoteDTO } from '../../../models/notes.dto';
 import { saveSession } from '../../../services/session-storage';
+import { NotesService } from '../../../services/notes/notes.service';
 
 function notaDTO(overrides: Partial<NoteDTO> & { id: number; content: string }): NoteDTO {
   return {
@@ -322,5 +323,32 @@ describe('VisualizarAnotacoesComponent', () => {
     // A seleção de B resetou a seleção de nota do aluno A.
     expect(component.selecionadaId()).toBeNull();
     expect(component.anotacaoSelecionada()).toBeNull();
+  });
+
+  it('deve cancelar a leitura de anotações em voo quando o usuário volta para alunos antes da resposta', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/students/my/responsible`).flush([
+      { id: 5, name: 'Aluno A', gender: 'MALE' },
+    ]);
+
+    // Seleciona o aluno e dispara a requisição de anotações (pendente).
+    component.selecionarAluno({ id: 5, name: 'Aluno A' });
+    const req = httpMock.expectOne(`${api_service}/notes/student/5`);
+
+    // Volta para a lista de alunos antes da resposta: o takeUntil do
+    // fluxo desassina a inscrição e a requisição fica cancelada.
+    component.voltarAluno();
+    fixture.detectChanges();
+
+    expect(req.cancelled).toBeTrue();
+    expect(component.etapa()).toBe('aluno');
+    expect(component.alunoSelecionado()).toBeNull();
+    expect(component.estadoAnotacoes()).toBe('idle');
+
+    // O cache do NotesService não recebe dados obsoletos: o tap() só
+    // executa se a resposta chegar, e ela foi cancelada.
+    expect(TestBed.inject(NotesService).notes().length).toBe(0);
   });
 });

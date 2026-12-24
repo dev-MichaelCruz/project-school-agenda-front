@@ -10,7 +10,18 @@ import {
 import { CommonModule } from '@angular/common';
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, switchMap, map, timeout, TimeoutError, catchError, EMPTY } from 'rxjs';
+import {
+  Subject,
+  switchMap,
+  map,
+  timeout,
+  TimeoutError,
+  catchError,
+  EMPTY,
+  takeUntil,
+  take,
+  finalize,
+} from 'rxjs';
 
 import { SelecionarTurmaComponent } from './selecionar-turma/selecionar-turma.component';
 import { SelecionarAlunoComponent } from './selecionar-aluno/selecionar-aluno.component';
@@ -32,6 +43,7 @@ import { StatusModal } from '../../../components/modal/status-modal';
 import { DataFeedback } from '../../../components/data-feedback/data-feedback';
 import { DATA_LOAD_TIMEOUT_MS, DataLoadState } from '../../../utils/data-load-state';
 import { focusMainHeading } from '../../../utils/focus-management';
+import { extractErrorMessage } from '../../../utils/http-error';
 
 @Component({
   selector: 'app-adicionar-anotacoes',
@@ -99,6 +111,23 @@ export class AdicionarAnotacoes {
    */
   private geracaoAlunos = 0;
 
+  /**
+   * Cancelamento REAL das requisições de alunos em voo. Diferente da
+   * geração (que apenas descarta a resposta no componente), o
+   * `cancelamentoAlunos$` desassina a requisição HTTP dentro do switchMap —
+   * o `tap()` do service nunca roda e o cache não recebe dados obsoletos.
+   * Emitido em `voltarTurma()` e `voltarAluno()`; o fluxo principal
+   * permanece vivo para novas emissões.
+   */
+  private readonly cancelamentoAlunos$ = new Subject<void>();
+
+  /**
+   * Guarda de contexto da escrita: capturado ANTES da chamada HTTP para que
+   * a resposta de um salvamento iniciado para um aluno nunca limpe o
+   * formulário, avance etapa ou abra feedback fora do contexto atual.
+   */
+  private contextoSalvamento: { alunoId: number } | null = null;
+
   constructor() {
     this.carregarAlunos$.pipe(
       switchMap((origem) => {
@@ -110,13 +139,22 @@ export class AdicionarAnotacoes {
 
         // Erro/timeout tratados DENTRO do switchMap: o subject permanece
         // vivo para retry e o estado é definido pelo fluxo único.
+        // `takeUntil(cancelamentoAlunos$)` cancela a requisição HTTP de
+        // verdade quando o usuário volta de etapa — o tap() do service não
+        // executa e o cache não é sobrescrito por dados obsoletos.
         return carga$.pipe(
+          takeUntil(this.cancelamentoAlunos$),
           timeout(DATA_LOAD_TIMEOUT_MS),
           map(() => ({ origem, geracao })),
           catchError((err: unknown) => {
             if (geracao !== this.geracaoAlunos) return EMPTY;
             this.estadoAlunos.set(err instanceof TimeoutError ? 'timeout' : 'error');
-            this.abrirModal('Erro', 'Erro ao carregar alunos.');
+            this.abrirModal(
+              'Erro',
+              err instanceof TimeoutError
+                ? 'O tempo de espera para carregar os alunos esgotou.'
+                : extractErrorMessage(err, 'Não foi possível carregar os alunos.'),
+            );
             return EMPTY;
           }),
         );
@@ -133,6 +171,7 @@ export class AdicionarAnotacoes {
         // já é 'aluno' desde o início (fluxo responsável).
         if (origem !== 'meus' && this.role() === roleEnum.TEACHER) {
           this.etapa.set('aluno');
+          focusMainHeading();
         }
       },
     });
@@ -164,6 +203,7 @@ export class AdicionarAnotacoes {
       // RESPONSABLE
       if (role === roleEnum.RESPONSIBLE) {
         this.etapa.set('aluno');
+        this.estadoAlunos.set('loading');
         this.carregarAlunos$.next('meus');
       }
 
@@ -206,6 +246,11 @@ export class AdicionarAnotacoes {
   }
 
   selecionarAluno(aluno: SelectableAluno): void {
+    // Bloqueia troca de contexto enquanto há salvamento pendente: a
+    // resposta de uma escrita iniciada para o aluno atual não pode limpar
+    // nem invalidar o formulário de um aluno novo.
+    if (this.salvando()) return;
+
     this.alunoSelecionado.set(aluno);
     this.etapa.set('form');
     focusMainHeading();
@@ -214,15 +259,30 @@ export class AdicionarAnotacoes {
   voltarTurma(): void {
     if (this.role() === roleEnum.RESPONSIBLE) return;
 
-    // Invalida a geração do fluxo de alunos: respostas pendentes de uma
-    // seleção antiga não podem avançar a etapa nem aplicar estado. O
-    // subscription permanece viva para novas emissões (seleções futuras).
+    // Bloqueia navegação durante escrita pendente (ver selecionarAluno).
+    if (this.salvando()) return;
+
+    // Cancelamento real da requisição de alunos em voo (o tap() do service
+    // não roda e o cache não recebe dados obsoletos) + invalidação da
+    // geração. O fluxo principal permanece vivo para novas emissões.
+    this.cancelamentoAlunos$.next();
     this.geracaoAlunos++;
+    this.turmaSelecionada.set(null);
+    this.alunoSelecionado.set(null);
+    this.estadoAlunos.set('idle');
     this.etapa.set('turma');
     focusMainHeading();
   }
 
   voltarAluno(): void {
+    // Bloqueia navegação durante escrita pendente.
+    if (this.salvando()) return;
+
+    // Cancela qualquer carregamento de alunos em voo para não aplicar estado
+    // nem avançar etapa com a tela já de volta na seleção de alunos.
+    this.cancelamentoAlunos$.next();
+    this.geracaoAlunos++;
+    this.estadoAlunos.set('loaded');
     this.etapa.set('aluno');
     focusMainHeading();
   }
@@ -235,6 +295,15 @@ export class AdicionarAnotacoes {
 
     this.salvando.set(true);
 
+    // Contexto capturado ANTES da chamada: a resposta (sucesso ou erro) só
+    // produz efeito se o contexto ainda for o atual — uma escrita iniciada
+    // para o aluno A nunca limpa o formulário ou abre feedback se, ao
+    // responder, a tela já estiver em outro aluno/etapa.
+    const contexto = { alunoId: aluno.id };
+    this.contextoSalvamento = contexto;
+    // Navegação bloqueada durante escrita pendente: o contexto capturado
+    // acima só pode permanecer válido enquanto esta tela estiver ativa.
+
     const visibleToResponsible =
       role === roleEnum.TEACHER
         ? !dados.privado
@@ -244,18 +313,47 @@ export class AdicionarAnotacoes {
       dados.texto,
       visibleToResponsible,
       dados.imagem).pipe(
+        take(1),
+        finalize(() => {
+          this.salvando.set(false);
+          this.contextoSalvamento = null;
+        }),
         takeUntilDestroyed(this.destroyRef),
       ).subscribe({
         next: () => {
-          this.salvando.set(false);
+          if (!this.contextoAindaValido(contexto)) return;
           this.formulario?.limpar();
           this.abrirModal('Sucesso', 'Anotação salva com sucesso');
         },
-        error: () => {
-          this.salvando.set(false);
-          this.abrirModal('Erro', 'Erro ao salvar anotação');
+        error: (err: unknown) => {
+          if (!this.contextoAindaValido(contexto)) return;
+          this.abrirModal(
+            'Erro',
+            extractErrorMessage(err, 'Não foi possível salvar a anotação.'),
+          );
         },
       });
+  }
+
+  /**
+   * Verifica se o contexto capturado antes da escrita ainda é o contexto
+   * atual da tela (mesmo aluno, etapa 'form'). A escrita em si nunca é
+   * cancelada (o servidor pode ter processado); apenas os efeitos
+   * colaterais são suprimidos fora do contexto de origem.
+   */
+  private contextoAindaValido(contexto: { alunoId: number }): boolean {
+    return this.etapa() === 'form' && this.alunoSelecionado()?.id === contexto.alunoId;
+  }
+
+  /**
+   * Verifica se o contexto capturado antes da escrita ainda é o contexto
+   * atual da tela. Nunca cancela a escrita (o servidor pode ter
+   * processado), mas impede efeitos colaterais fora do contexto de origem.
+   */
+  private contextoAtual(contexto: { alunoId: number } | null): boolean {
+    if (!contexto) return false;
+    const aluno = this.alunoSelecionado();
+    return this.etapa() === 'form' && aluno?.id === contexto.alunoId;
   }
 
   abrirModal(titulo: string, mensagem: string): void {

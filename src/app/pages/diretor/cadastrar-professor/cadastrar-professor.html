@@ -97,7 +97,7 @@
       <app-data-feedback
         [state]="estadoTurmas()"
         [emptyMessage]="availableClassrooms().length === 0 ? 'Nenhuma turma cadastrada.' : 'Sem dados encontrados.'"
-        (retry)="recarregarTurmas()"
+        (retry)="carregarTurmas()"
       />
 
       <div formArrayName="classrooms">

@@ -72,6 +72,7 @@
     <button
       type="button"
       class="btn btn-danger"
+      [disabled]="enviando()"
       (click)="voltar.emit()">
       Cancelar
     </button>

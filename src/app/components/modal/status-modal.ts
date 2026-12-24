@@ -17,7 +17,7 @@ import {
   beginModalClosing,
   createBootstrapModal,
   dispatchModalDisposed,
-  modalHiddenEvents,
+  modalLifecycleEvents,
   scheduleWhenModalsReady,
 } from '../../utils/bootstrap-modal';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -102,32 +102,60 @@ export class StatusModal implements AfterViewInit, OnDestroy {
     const element = this.modalElement.nativeElement;
     this.modalInstance = createBootstrapModal(element);
 
-    // Sincroniza a visibilidade após fechamento por ESC ou backdrop.
-    modalHiddenEvents(element)
+    // Coordenação por fases do serial de fechamento:
+    // - `hide.bs.modal` → inicia o fechamento (beginModalClosing marca o
+    //   serial como pendente ANTES da animação terminar);
+    // - `hidden.bs.modal` → sincroniza a visibilidade; a liberação da fila
+    //   é feita pelo serial no mesmo evento hidden deste elemento.
+    // Listeners por elemento: o ciclo de outro modal nunca interfere.
+    modalLifecycleEvents(element)
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        // Marca o fechamento ANTES de qualquer listener de hidden para que
-        // aberturas no mesmo ciclo de eventos respeitem o serial.
-        beginModalClosing();
+      .subscribe((phase) => {
+        if (phase === 'hide') {
+          beginModalClosing(element);
+          return;
+        }
         this.visivel.set(false);
       });
   }
 
-  /** Abre o modal com título e mensagem, respeitando fila de fechamento. */
+  /** Abre o modal com título e mensagem, respeitando a fila de fechamento. */
   open(title: string, message: string): void {
     this.title.set(title);
     this.message.set(message);
 
     // Cancela agendamento anterior pendente (evita show duplicado).
     this.cancelScheduledOpen?.();
+
+    // Execução síncrona (nenhum modal em fechamento): o callback dispara
+    // IMEDIATAMENTE e o scheduleWhenModalsReady retorna no-op. Nesse caso
+    // NÃO guardamos cancelamento — assim o close() posterior chama hide()
+    // de fato em vez de "cancelar" um no-op e deixar o modal visível.
+    let sincrono = false;
     this.cancelScheduledOpen = scheduleWhenModalsReady(() => {
+      // Abertura agendada já disparou: não há mais nada a cancelar.
+      this.cancelScheduledOpen = undefined;
       this.visivel.set(true);
       this.modalInstance?.show();
+      sincrono = true;
     });
+    if (sincrono) {
+      this.cancelScheduledOpen = undefined;
+    }
   }
 
-  /** Fecha o modal programaticamente. */
+  /**
+   * Fecha o modal programaticamente. Se houver abertura agendada (open()
+   * chamado antes de show() disparar), cancela o agendamento em vez de
+   * chamar hide() em um modal que nunca abriu.
+   */
   close(): void {
+    if (this.cancelScheduledOpen) {
+      this.cancelScheduledOpen();
+      this.cancelScheduledOpen = undefined;
+      return;
+    }
+
     this.modalInstance?.hide();
   }
 

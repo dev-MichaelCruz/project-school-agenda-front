@@ -177,6 +177,49 @@ describe('CadastrarFamilia', () => {
     req.flush({ name: 'Família Silva' });
   });
 
+  it('deve bloquear submit quando a opção "sem seleção" do select de turma é escolhida via DOM', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([
+      { id: 1, name: 'Turma A' },
+      { id: 2, name: 'Turma B' }
+    ]);
+
+    component.form.patchValue({
+      name: 'João',
+      lastName: 'Silva',
+      email: 'joao@test.com',
+      password: '123456'
+    });
+    component.children.at(0).patchValue({
+      name: 'Maria',
+      gender: 'F',
+      birthDate: '2020-01-01'
+    });
+
+    // Seleciona primeiro uma turma válida e depois a opção vazia (sem
+    // seleção) através do DOM, simulando o usuário real.
+    fixture.detectChanges();
+    const select = fixture.nativeElement.querySelector('#class0') as HTMLSelectElement;
+    const emptyOption = Array.from(select.options).find(
+      (o) => o.textContent?.trim() === 'Selecione a turma'
+    )!;
+    expect(emptyOption).toBeTruthy();
+    emptyOption.selected = true;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    // O control volta a ser `null` (Validators.required) — sem seleção.
+    expect(component.children.at(0).get('classroomId')?.value).toBeNull();
+    expect(component.form.invalid).toBe(true);
+
+    // Submissão impedida: nenhum POST é disparado.
+    component.register();
+    fixture.detectChanges();
+
+    httpMock.expectNone(() => true);
+    expect(component.salvando()).toBeFalse();
+  });
+
   it('should handle error when registering family fails', () => {
     fixture.detectChanges();
     httpMock.expectOne(`${api_service}/director/classrooms`).flush([{ id: 1, name: 'Turma A' }]);
@@ -238,5 +281,28 @@ describe('CadastrarFamilia', () => {
 
     expect(component.form.get('name')?.value).toBe('');
     expect(component.children.length).toBe(1);
+  });
+
+  it('deve permitir nova tentativa bem-sucedida após HTTP 500 no carregamento de turmas', () => {
+    fixture.detectChanges();
+
+    // Primeira tentativa falha com 500 → estado de erro visível.
+    httpMock
+      .expectOne(`${api_service}/director/classrooms`)
+      .flush('Erro', { status: 500, statusText: 'Server Error' });
+    expect(component.estadoTurmas()).toBe('error');
+
+    // Retry: carregarTurmas() é um método dedicado (não o ngOnInit),
+    // exatamente como o botão de recarga do template invokes.
+    component.carregarTurmas();
+    expect(component.estadoTurmas()).toBe('loading');
+
+    httpMock
+      .expectOne(`${api_service}/director/classrooms`)
+      .flush([{ id: 1, name: 'Turma A' }]);
+
+    expect(component.estadoTurmas()).toBe('loaded');
+    expect(component.classrooms().length).toBe(1);
+    expect(component.classrooms()[0].name).toBe('Turma A');
   });
 });

@@ -7,7 +7,7 @@ import { focusMainHeading, trapTabKey } from '../utils/focus-management';
   host: {
     '(show.bs.modal)': 'rememberFocus()',
     '(shown.bs.modal)': 'focusInitialControl()',
-    '(hide.bs.modal)': 'releaseFocus()',
+    '(hide.bs.modal)': 'onHideRequested($event)',
     '(hidden.bs.modal)': 'restoreFocus()',
     '(keydown)': 'onKeydown($event)',
   },
@@ -19,6 +19,13 @@ export class AccessibleModal {
    * controlam o modal via signals, sem o JavaScript do Bootstrap.
    */
   aberto = input(false);
+
+  /**
+   * Quando true, bloqueia o fechamento por ESC/backdrop (operações
+   * pendentes): o `hide.bs.modal` é cancelado no capture phase antes do
+   * Bootstrap processar o evento.
+   */
+  fecharBloqueado = input(false);
 
   private element = inject<ElementRef<HTMLElement>>(ElementRef);
   private opener: HTMLElement | null = null;
@@ -44,6 +51,26 @@ export class AccessibleModal {
 
   onKeydown(event: KeyboardEvent): void {
     trapTabKey(event, this.element.nativeElement);
+  }
+
+  /**
+   * Intercepta o pedido de fechamento (ESC/backdrop/btn-close). Com
+   * `fecharBloqueado` ativo, cancela o evento e devolve o foco ao modal:
+   * a operação pendente não pode ter seu modal descartado no meio do
+   * caminho.
+   */
+  onHideRequested(event: Event): void {
+    if (this.fecharBloqueado()) {
+      event.preventDefault();
+      event.stopPropagation();
+      const control =
+        this.element.nativeElement.querySelector<HTMLElement>(
+          '.modal-footer button:not([disabled]), .modal-header .btn-close:not([disabled])',
+        ) ?? this.element.nativeElement;
+      control.focus();
+      return;
+    }
+    this.releaseFocus();
   }
 
   rememberFocus(): void {

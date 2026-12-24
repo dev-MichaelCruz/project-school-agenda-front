@@ -10,7 +10,7 @@ import {
 
 import { CommonModule } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { EMPTY, Subject, switchMap, map, timeout, TimeoutError, catchError } from 'rxjs';
+import { EMPTY, Subject, switchMap, map, timeout, TimeoutError, catchError, takeUntil, take, finalize } from 'rxjs';
 import { ListToolbar } from '../../../components/list-toolbar/list-toolbar';
 import { DataFeedback } from '../../../components/data-feedback/data-feedback';
 import { DATA_LOAD_TIMEOUT_MS, DataLoadState } from '../../../utils/data-load-state';
@@ -33,6 +33,7 @@ import { Classroom } from '../../../models/classrooms.dto';
 import { SelectableAluno } from '../../../models/selectable';
 import { StatusModal } from '../../../components/modal/status-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
+import { extractErrorMessage } from '../../../utils/http-error';
 
 @Component({
   selector: 'app-visualizar-anotacoes',
@@ -138,6 +139,22 @@ export class VisualizarAnotacoesComponent {
    */
   private geracaoAlunos = 0;
 
+  /**
+   * Cancelamento REAL das leituras em voo (alunos e anotações). Diferente
+   * da geração/flag (que apenas descartam a resposta no componente), o
+   * takeUntil dentro do switchMap desassina a requisição HTTP — o `tap()`
+   * do service nunca roda e o cache não recebe dados obsoletos. Os subjects
+   * principais permanecem vivos: o cancelamento não mata o fluxo.
+   */
+  private readonly cancelamentoLeitura$ = new Subject<void>();
+
+  /**
+   * Guarda de contexto da escrita "marcar como lida": capturado antes da
+   * chamada HTTP para que a resposta nunca atue fora do contexto de origem
+   * (aluno + nota), mesmo que o usuário tenha retornado no meio do caminho.
+   */
+  private contextoLeitura: { alunoId: number; notaId: number } | null = null;
+
   constructor() {
 
     effect(() => {
@@ -169,14 +186,25 @@ export class VisualizarAnotacoesComponent {
         const navegando = this.navegarParaLista;
         this.navegarParaLista = false;
         return this.notesService.list(alunoId).pipe(
+          // Cancelamento real: se o usuário voltou de etapa, a requisição é
+          // desassina e o tap() do service não escreve no cache.
+          takeUntil(this.cancelamentoLeitura$),
           timeout(DATA_LOAD_TIMEOUT_MS),
+          map(() => ({ alunoId, navegando })),
           catchError((err: unknown) => {
+            // só aplica erro se o aluno ainda for o contexto atual
+            if (this.alunoSelecionado()?.id !== alunoId) return EMPTY;
             this.estadoAnotacoes.set(err instanceof TimeoutError ? 'timeout' : 'error');
             this.abrirModal(
               'Erro',
-              navegando
-                ? 'Não foi possível carregar as anotações.'
-                : 'Não foi possível atualizar as anotações.',
+              err instanceof TimeoutError
+                ? 'O tempo de espera para carregar as anotações esgotou.'
+                : extractErrorMessage(
+                    err,
+                    navegando
+                      ? 'Não foi possível carregar as anotações.'
+                      : 'Não foi possível atualizar as anotações.',
+                  ),
             );
             return EMPTY;
           }),
@@ -184,7 +212,11 @@ export class VisualizarAnotacoesComponent {
       }),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      next: () => {
+      next: ({ alunoId }) => {
+        // Resposta obsoleta (usuário voltou ou selecionou outro aluno):
+        // não avança etapa nem aplica estado.
+        if (this.alunoSelecionado()?.id !== alunoId) return;
+
         // O signal do service já foi atualizado; aqui só o estado da tela.
         this.estadoAnotacoes.set('loaded');
         if (this.etapa() !== 'lista') {
@@ -208,12 +240,19 @@ export class VisualizarAnotacoesComponent {
             : this.studentsService.getByClassroom(origem);
 
         return carga$.pipe(
+          // Cancelamento real da requisição de alunos quando o usuário volta.
+          takeUntil(this.cancelamentoLeitura$),
           timeout(DATA_LOAD_TIMEOUT_MS),
           map(() => ({ origem, geracao })),
           catchError((err: unknown) => {
             if (geracao !== this.geracaoAlunos) return EMPTY;
             this.estadoAlunos.set(err instanceof TimeoutError ? 'timeout' : 'error');
-            this.abrirModal('Erro', 'Não foi possível carregar os alunos.');
+            this.abrirModal(
+              'Erro',
+              err instanceof TimeoutError
+                ? 'O tempo de espera para carregar os alunos esgotou.'
+                : extractErrorMessage(err, 'Não foi possível carregar os alunos.'),
+            );
             return EMPTY;
           }),
         );
@@ -278,6 +317,10 @@ export class VisualizarAnotacoesComponent {
   }
 
   selecionarAluno(aluno: SelectableAluno): void {
+    // Bloqueia troca de contexto durante escrita pendente ("marcar como lida"):
+    // a resposta da escrita não pode atuar sobre a seleção de outro aluno.
+    if (this.atualizandoLida()) return;
+
     this.busca.set('');
     this.selecionadaId.set(null);
     this.alunoSelecionado.set(aluno);
@@ -321,11 +364,17 @@ export class VisualizarAnotacoesComponent {
   }
 
   voltarAluno(): void {
-    // Invalida qualquer carregamento de anotações pendente do aluno
-    // abandonado, impedindo avanço posterior de etapa.
+    // Bloqueia navegação durante escrita pendente.
+    if (this.atualizandoLida()) return;
+
+    // Cancelamento real de QUALQUER leitura em voo (anotações do aluno
+    // abandonado e/ou alunos da tela): o tap() do service não roda e o
+    // cache não recebe dados obsoletos.
+    this.cancelamentoLeitura$.next();
     this.alunoSelecionado.set(null);
     this.selecionadaId.set(null);
     this.navegarParaLista = false;
+    this.estadoAnotacoes.set('idle');
     this.etapa.set('aluno');
     focusMainHeading();
   }
@@ -336,10 +385,19 @@ export class VisualizarAnotacoesComponent {
       return;
     }
 
-    // Invalida a geração do fluxo de alunos: respostas pendentes de uma
-    // seleção antiga não podem avançar a etapa nem aplicar estado.
+    // Bloqueia navegação durante escrita pendente.
+    if (this.atualizandoLida()) return;
+
+    // Cancelamento real das leituras pendentes + invalidação da geração.
+    // O fluxo principal permanece vivo para novas emissões.
+    this.cancelamentoLeitura$.next();
     this.geracaoAlunos++;
+    this.turmaSelecionada.set(null);
+    this.alunoSelecionado.set(null);
+    this.selecionadaId.set(null);
     this.navegarParaLista = false;
+    this.estadoAlunos.set('idle');
+    this.estadoAnotacoes.set('idle');
     this.etapa.set('turma');
     focusMainHeading();
   }
@@ -375,21 +433,35 @@ export class VisualizarAnotacoesComponent {
   marcarComoLida(): void {
 
     const nota = this.anotacaoSelecionada();
+    const aluno = this.alunoSelecionado();
 
     // Valida permissões (autor/role) e protege contra submit duplicado
     // enquanto a requisição está pendente.
-    if (!nota || !this.podeMarcarComoLida() || this.atualizandoLida()) return;
+    if (!nota || !aluno || !this.podeMarcarComoLida() || this.atualizandoLida()) return;
 
     this.atualizandoLida.set(true);
 
+    // Contexto capturado ANTES da chamada: a escrita não é cancelada (o
+    // servidor pode ter processado), mas seus efeitos (recarga, feedback)
+    // só ocorrem se o contexto de origem ainda for o atual.
+    const contexto = { alunoId: aluno.id, notaId: nota.id };
+    this.contextoLeitura = contexto;
+
     this.notesService
       .setStatus(nota.raw, 'RESOLVED')
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(
+        take(1),
+        finalize(() => {
+          this.atualizandoLida.set(false);
+          this.contextoLeitura = null;
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe({
 
         next: () => {
 
-          this.atualizandoLida.set(false);
+          if (!this.contextoAindaValido(contexto)) return;
 
           // Recarrega do service — o signal compartilhado é a única fonte
           // da verdade, sem cópias locais para sincronizar.
@@ -401,17 +473,32 @@ export class VisualizarAnotacoesComponent {
           );
         },
 
-        error: () => {
+        error: (err: unknown) => {
 
-          this.atualizandoLida.set(false);
+          if (!this.contextoAindaValido(contexto)) return;
 
           this.abrirModal(
             'Erro',
-            'Não foi possível marcar a anotação como lida.'
+            extractErrorMessage(err, 'Não foi possível marcar a anotação como lida.'),
           );
         },
 
       });
+  }
+
+  /**
+   * Verifica se o contexto capturado antes da escrita ainda é o atual
+   * (mesmo aluno e mesma nota). Evita que a resposta de uma escrita para o
+   * aluno A abra feedback ou recarregue dados de um contexto B.
+   */
+  private contextoAindaValido(contexto: { alunoId: number; notaId: number }): boolean {
+    const aluno = this.alunoSelecionado();
+    const nota = this.anotacaoSelecionada();
+    return (
+      aluno?.id === contexto.alunoId &&
+      nota?.id === contexto.notaId &&
+      this.etapa() === 'lista'
+    );
   }
 
   private recarregarPorAlunoAtual(): void {

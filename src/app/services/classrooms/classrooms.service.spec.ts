@@ -108,6 +108,37 @@ describe('ClassroomsService', () => {
 
       expect(service.classrooms()).toEqual([{ id: 2, name: 'Turma B' }]);
     });
+
+    it('remove exatamente a turma do id solicitado, preservando as demais', () => {
+      service.getAll().subscribe();
+      httpMock
+        .expectOne(`${api_service}/director/classrooms`)
+        .flush([
+          { id: 10, name: 'Turma X' },
+          { id: 20, name: 'Turma Y' },
+          { id: 30, name: 'Turma Z' },
+        ]);
+
+      service.remove(20).subscribe();
+      httpMock.expectOne(`${api_service}/director/classrooms/20`).flush(null);
+
+      // Verificação por CONTEÚDO e IDs (não apenas tamanho): a exclusão
+      // remove exatamente a turma pedida e mantém as outras intactas.
+      expect(service.classrooms().map((c) => c.id)).toEqual([10, 30]);
+      expect(service.classrooms().find((c) => c.id === 20)).toBeUndefined();
+    });
+
+    it('clearCache zera o cache de turmas', () => {
+      service.getAll().subscribe();
+      httpMock
+        .expectOne(`${api_service}/director/classrooms`)
+        .flush([{ id: 1, name: 'Turma A' }]);
+      expect(service.classrooms().length).toBe(1);
+
+      service.clearCache();
+      expect(service.classrooms()).toEqual([]);
+      expect(service.classroomsLoaded()).toBeFalse();
+    });
   });
 
   describe('create', () => {

@@ -30,6 +30,7 @@
             type="button"
             class="btn btn-delete btn-danger btn-rounded"
             [attr.aria-label]="'Excluir professor ' + professor.name"
+            [disabled]="excluindo()"
             (click)="abrirModal(professor)">
             <i class="bi bi-dash" aria-hidden="true"></i>
           </button>

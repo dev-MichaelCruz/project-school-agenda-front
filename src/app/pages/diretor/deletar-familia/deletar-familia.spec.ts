@@ -111,6 +111,28 @@ describe('DeletarFamilia', () => {
     expect(component.excluindo()).toBeFalse();
   });
 
+  it('deve isolar a exclusão pendente: abrirModal de outra família é bloqueado', () => {
+    const familiaA = { responsibleId: 1, name: 'Família A', email: 'a@test.com' } as FamilyResponseDTO;
+    const familiaB = { responsibleId: 2, name: 'Família B', email: 'b@test.com' } as FamilyResponseDTO;
+
+    // Exclusão de A inicia (requisição pendente).
+    component.abrirModal(familiaA);
+    component.confirmarDelete();
+    const reqA = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/families/1');
+
+    // Guard de contexto: enquanto a exclusão de A está pendente, abrir a
+    // confirmação de B é bloqueado — a resposta de A não pode agir no
+    // modal/estado de B.
+    component.abrirModal(familiaB);
+    expect(component.familiaSelecionada).toEqual(familiaA);
+
+    // Após a resposta de A, o fluxo continua normal.
+    reqA.flush(null);
+    component.abrirModal(familiaB);
+    expect(component.familiaSelecionada).toEqual(familiaB);
+    expect(component.erroExclusao()).toBe('');
+  });
+
   it('should close toast and focus heading', () => {
     component.toastVisivel = true;
     

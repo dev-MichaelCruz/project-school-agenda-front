@@ -120,6 +120,28 @@ describe('DeletarProfessor', () => {
     expect(component.excluindo()).toBeFalse();
   });
 
+  it('deve isolar a exclusão pendente: abrirModal de outro professor é bloqueado', () => {
+    const professorA = mockTeacher();
+    const professorB: TeacherResponseDTO = { ...professorA, teacherId: 2, name: 'Maria Santos' };
+
+    // Exclusão de A inicia (requisição pendente).
+    component.abrirModal(professorA);
+    component.confirmarDelete();
+    const reqA = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers/1');
+
+    // Guard de contexto: enquanto a exclusão de A está pendente, abrir a
+    // confirmação de B é bloqueado — a resposta de A não pode agir no
+    // modal/estado de B.
+    component.abrirModal(professorB);
+    expect(component.professorSelecionado).toEqual(professorA);
+
+    // Após a resposta de A, o fluxo continua normal.
+    reqA.flush(null);
+    component.abrirModal(professorB);
+    expect(component.professorSelecionado).toEqual(professorB);
+    expect(component.erroExclusao()).toBe('');
+  });
+
   it('should close toast and focus heading', () => {
     component.toastVisivel = true;
     

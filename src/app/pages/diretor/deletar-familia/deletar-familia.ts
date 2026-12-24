@@ -79,6 +79,10 @@ export class DeletarFamilia implements OnInit {
   }
 
   abrirModal(familia: FamilyResponseDTO): void {
+    // Bloqueia abrir uma nova confirmação enquanto uma exclusão está
+    // pendente: evita que a resposta da exclusão de A atue no modal de B.
+    if (this.excluindo()) return;
+
     this.erroExclusao.set('');
     this.familiaSelecionada = familia;
     this.confirmModal?.open();

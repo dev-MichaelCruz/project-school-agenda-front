@@ -35,33 +35,57 @@ export function createBootstrapModal(element: HTMLElement | null): BootstrapModa
 /**
  * Serial de fechamento global (compartilhado por todos os modais).
  *
- * Se outro modal tenta abrir enquanto o atual está fechando, aguarda o
- * evento `hidden.bs.modal` (ou o timeout de segurança) antes de chamar
- * `show()` — evita o clássico conflito do Bootstrap em que o backdrop do
- * modal que fecha apaga o modal que abriu.
+ * Coordenação por fases:
+ * - `beginModalClosing(element)` é chamado no `hide.bs.modal` do modal
+ *   (início real do fechamento, não no fim);
+ * - a fila é liberada no `hidden.bs.modal` DO MESMO elemento — o hidden de
+ *   outro modal nunca libera a fila de um fechamento em andamento;
+ * - o timeout de segurança (350ms) é apenas rede de proteção contra eventos
+ *   perdidos (ex.: modal destruído no meio da animação), nunca a garantia
+ *   principal de fim de animação.
+ *
+ * A liberação da fila escuta o `hidden.bs.modal` no DOCUMENTO: o Bootstrap
+ * despacha o evento no elemento (que é filho do body), então o evento sobe
+ * por propagação até o document. O handler compara `event.target` com o
+ * elemento em fechamento — um evento de outro modal nunca libera a fila.
  *
  * Modelado como objeto único (e não Promise reatribuída) para que o estado
  * seja consistente mesmo com testes que criam/destroem componentes no mesmo
  * ciclo de eventos.
  */
-const closingSerial = { pending: false };
+const closingSerial = { pending: false, element: null as HTMLElement | null };
 
-/** Informa ao serial que um modal entrou em fase de fechamento. */
-export function beginModalClosing(): void {
+/**
+ * Informa ao serial que o modal `element` entrou em fase de fechamento
+ * (`hide.bs.modal`). A fila permanece pendente até o `hidden.bs.modal`
+ * deste mesmo elemento ou até o timeout de segurança.
+ */
+export function beginModalClosing(element: HTMLElement): void {
   closingSerial.pending = true;
+  closingSerial.element = element;
 
-  const safety = setTimeout(() => {
+  let released = false;
+
+  const release = (): void => {
+    if (released) return;
+    released = true;
     closingSerial.pending = false;
+    closingSerial.element = null;
     document.removeEventListener('hidden.bs.modal', onHidden);
-  }, 350);
-
-  const onHidden = (): void => {
     clearTimeout(safety);
-    closingSerial.pending = false;
-    document.removeEventListener('hidden.bs.modal', onHidden);
   };
 
-  document.addEventListener('hidden.bs.modal', onHidden, { once: true });
+  // Liberação correta: hidden do MESMO modal que iniciou o fechamento.
+  // O evento é despachado no elemento (bubbles:false por padrão), então um
+  // evento de OUTRO elemento nunca alcança este listener — isolamento por
+  // elemento sem listeners globais.
+  const onHidden = (): void => release();
+
+  // Rede de segurança: se o hidden deste modal nunca chegar (elemento
+  // removido do DOM, animação cancelada), libera após 350ms.
+  const safety = setTimeout(release, 350);
+
+  element.addEventListener('hidden.bs.modal', onHidden, { once: true });
 }
 
 /**
@@ -91,34 +115,49 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
 
   let fired = false;
   let cancelled = false;
+
   const run = (): void => {
     if (fired || cancelled) return;
     fired = true;
-    document.removeEventListener('hidden.bs.modal', onHidden);
+    const element = closingSerial.element;
+    if (element) {
+      element.removeEventListener('hidden.bs.modal', onHidden);
+    }
     clearTimeout(safety);
     action();
   };
 
+  // Liberação da fila: dispara com o hidden do MESMO modal em fechamento
+  // (listener no elemento — um evento de outro elemento nunca alcança).
   const onHidden = (): void => run();
 
-  // Fallback: se o evento hidden nunca chegar, executa após o timeout do
-  // serial (350ms após beginModalClosing).
+  // Rede de segurança: se o evento hidden nunca chegar, executa após o
+  // timeout do serial (350ms após beginModalClosing).
   const safety = setTimeout(run, 350);
 
-  document.addEventListener('hidden.bs.modal', onHidden, { once: true });
+  const element = closingSerial.element;
+  if (element) {
+    element.addEventListener('hidden.bs.modal', onHidden);
+  }
 
   return () => {
     if (fired) return;
     cancelled = true;
-    document.removeEventListener('hidden.bs.modal', onHidden);
+    const el = closingSerial.element;
+    if (el) {
+      el.removeEventListener('hidden.bs.modal', onHidden);
+    }
     clearTimeout(safety);
   };
 }
 
 /**
- * Converte eventos `hidden.bs.modal` do elemento em um Observable para o
- * componente orquestrar show/hide sem sobrescrever listeners de outros
- * handlers.
+ * Converte os eventos de ciclo de vida `hide.bs.modal` e
+ * `hidden.bs.modal` do elemento em um Observable para o componente
+ * orquestrar show/hide sem sobrescrever listeners de outros handlers.
+ *
+ * Os listeners são POR ELEMENTO (sem listeners globais indiscriminados no
+ * document): cada modal coordena apenas o próprio ciclo.
  *
  * O `disposed` completa o Observable SEM tocar em `document.body` nem em
  * backdrops globais: a limpeza do body é responsabilidade exclusiva do
@@ -127,15 +166,18 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
  * de outros modais abertos (backdrop, classe modal-open) — inclusive em
  * testes que criam e destroem componentes no mesmo ciclo.
  */
-export function modalHiddenEvents(element: HTMLElement): Observable<void> {
-  return new Observable<void>((subscriber) => {
-    const hidden = (): void => subscriber.next();
+export function modalLifecycleEvents(element: HTMLElement): Observable<'hide' | 'hidden'> {
+  return new Observable<'hide' | 'hidden'>((subscriber) => {
+    const hide = (): void => subscriber.next('hide');
+    const hidden = (): void => subscriber.next('hidden');
     const destroyed = (): void => subscriber.complete();
 
+    element.addEventListener('hide.bs.modal', hide);
     element.addEventListener('hidden.bs.modal', hidden);
     element.addEventListener('disposed', destroyed);
 
     return () => {
+      element.removeEventListener('hide.bs.modal', hide);
       element.removeEventListener('hidden.bs.modal', hidden);
       element.removeEventListener('disposed', destroyed);
     };

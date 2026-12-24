@@ -1,0 +1,53 @@
+﻿
+> project-school-agenda-front@0.0.1 build
+> ng build
+
+[33mΓ¥»[39m Building...
+[32mΓ£ö[39m Building...
+[1mInitial chunk files[22m[2m | [22m[1mNames[22m               [2m | [22m [1mRaw size[22m[2m | [22m[1mEstimated transfer size[22m
+[32mstyles-LIAMBBUD.css[39m[2m | [22m[2mstyles[22m              [2m | [22m[36m319.14 kB[39m[2m | [22m               [36m33.98 kB[39m
+[32mchunk-IPB5Z5HB.js[39m  [2m | [22m[2m-[22m                   [2m | [22m[36m140.71 kB[39m[2m | [22m               [36m41.70 kB[39m
+[32mchunk-B7MHPMWN.js[39m  [2m | [22m[2m-[22m                   [2m | [22m [36m84.22 kB[39m[2m | [22m               [36m21.40 kB[39m
+[32mmain-P42QBJPG.js[39m   [2m | [22m[2mmain[22m                [2m | [22m [36m48.49 kB[39m[2m | [22m               [36m15.32 kB[39m
+[32mchunk-3FGGQM2X.js[39m  [2m | [22m[2m-[22m                   [2m | [22m [36m24.23 kB[39m[2m | [22m                [36m6.90 kB[39m
+[32mchunk-UXKAWWT2.js[39m  [2m | [22m[2m-[22m                   [2m | [22m  [36m3.42 kB[39m[2m | [22m                [36m1.19 kB[39m
+[32mchunk-SX2MIM6Z.js[39m  [2m | [22m[2m-[22m                   [2m | [22m  [36m1.33 kB[39m[2m | [22m              [36m487 bytes[39m
+[32mchunk-SQVW3OIE.js[39m  [2m | [22m[2m-[22m                   [2m | [22m  [36m1.01 kB[39m[2m | [22m                [36m1.01 kB[39m
+[32mchunk-XFY6HR3N.js[39m  [2m | [22m[2m-[22m                   [2m | [22m[36m895 bytes[39m[2m | [22m              [36m895 bytes[39m
+[32mchunk-SK6FEWBR.js[39m  [2m | [22m[2m-[22m                   [2m | [22m[36m891 bytes[39m[2m | [22m              [36m891 bytes[39m
+
+[1m [22m                  [2m | [22m[1mInitial total[22m       [2m | [22m[1m[93m624.35 kB[39m[22m[2m | [22m              [1m123.78 kB[22m
+
+[1mLazy chunk files[22m   [2m | [22m[1mNames[22m               [2m | [22m [1mRaw size[22m[2m | [22m[1mEstimated transfer size[22m
+[32mchunk-6FHQ2AS6.js[39m  [2m | [22m[2m-[22m                   [2m | [22m [36m42.01 kB[39m[2m | [22m                [36m8.72 kB[39m
+[32mchunk-7CVVNANK.js[39m  [2m | [22m[2mvisualizar-anotacoes[22m[2m | [22m [36m19.52 kB[39m[2m | [22m                [36m5.12 kB[39m
+[32mchunk-NHVILWON.js[39m  [2m | [22m[2mcadastrar-familia[22m   [2m | [22m [36m12.25 kB[39m[2m | [22m                [36m3.56 kB[39m
+[32mchunk-V4TULJFI.js[39m  [2m | [22m[2madicionar-anotacoes[22m [2m | [22m [36m11.46 kB[39m[2m | [22m                [36m3.62 kB[39m
+[32mchunk-TNQ3UHEV.js[39m  [2m | [22m[2mcadastrar-professor[22m [2m | [22m  [36m9.51 kB[39m[2m | [22m                [36m2.92 kB[39m
+[32mchunk-C3457RG5.js[39m  [2m | [22m[2m-[22m                   [2m | [22m  [36m6.12 kB[39m[2m | [22m                [36m2.06 kB[39m
+[32mchunk-QJDPVF2O.js[39m  [2m | [22m[2mlogin[22m               [2m | [22m  [36m6.08 kB[39m[2m | [22m                [36m2.00 kB[39m
+[32mchunk-TSC2UK6H.js[39m  [2m | [22m[2mgerenciar-turmas[22m    [2m | [22m  [36m6.02 kB[39m[2m | [22m                [36m2.24 kB[39m
+[32mchunk-V75W4VPC.js[39m  [2m | [22m[2m-[22m                   [2m | [22m  [36m5.87 kB[39m[2m | [22m                [36m1.81 kB[39m
+[32mchunk-W27DSARC.js[39m  [2m | [22m[2mdeletar-professor[22m   [2m | [22m  [36m4.80 kB[39m[2m | [22m                [36m1.79 kB[39m
+[32mchunk-A6NANNMO.js[39m  [2m | [22m[2mdeletar-familia[22m     [2m | [22m  [36m4.77 kB[39m[2m | [22m                [36m1.82 kB[39m
+[32mchunk-QTVHIAUW.js[39m  [2m | [22m[2m-[22m                   [2m | [22m  [36m3.19 kB[39m[2m | [22m                [36m1.27 kB[39m
+[32mchunk-BULIANBX.js[39m  [2m | [22m[2m-[22m                   [2m | [22m  [36m2.40 kB[39m[2m | [22m              [36m930 bytes[39m
+[32mchunk-ZEUGQFFR.js[39m  [2m | [22m[2m-[22m                   [2m | [22m  [36m2.31 kB[39m[2m | [22m              [36m960 bytes[39m
+[32mchunk-N4UBYP64.js[39m  [2m | [22m[2mlogout-component[22m    [2m | [22m[36m247 bytes[39m[2m | [22m              [36m247 bytes[39m
+
+Application bundle generation complete. [5.684 seconds] - 2026-12-24T14:29:57.334Z
+
+node.exe : [1m[33m[33mΓû▓ [43;33m[[43;30mWARNING[43;33m][0m [1mbundle 
+initial exceeded maximum budget. Budget 500.00 kB was not met by 124.35 kB 
+with a total of 624.35 kB.[0m
+At line:1 char:1
++ & "C:\nvm4w\nodejs/node.exe" "C:\nvm4w\nodejs/node_modules/npm/bin/np ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([1m[33m[33mΓ... 624.35 kB.[0m 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+[39m[22m
+Output location: D:\Projetos-Faculdade\pro\project-school-agenda-front\dist\project-school-agenda-front
+

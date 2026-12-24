@@ -73,8 +73,15 @@ export class CadastrarFamilia implements OnInit {
   });
 
   ngOnInit(): void {
-    // Carregamento com estado visível (DataFeedback): loading → loaded/error/
-    // timeout. O modal de erro continua como canal de notificação.
+    this.carregarTurmas();
+  }
+
+  /**
+   * Carregamento de turmas com estado visível (DataFeedback): loading →
+   * loaded/error/timeout. Método dedicado — usado pelo ngOnInit e pelo
+   * retry manual, sem reexecutar o ciclo de vida do componente.
+   */
+  carregarTurmas(): void {
     this.estadoTurmas.set('loading');
     this.classroomsService
       .getAll()
@@ -92,11 +99,6 @@ export class CadastrarFamilia implements OnInit {
           if (result !== null) this.estadoTurmas.set('loaded');
         },
       });
-  }
-
-  /** Retry manual do carregamento de turmas. */
-  recarregarTurmas(): void {
-    this.ngOnInit();
   }
 
   get children() {

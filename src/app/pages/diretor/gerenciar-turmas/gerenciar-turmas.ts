@@ -125,6 +125,11 @@ export class GerenciarTurmas implements OnInit {
   }
 
   abrirModalExcluir(turma: Classroom): void {
+    // Bloqueia abrir uma nova confirmação enquanto uma exclusão/cadastro
+    // está pendente: evita que a resposta da operação de A atue no modal
+    // ou no estado de uma operação B.
+    if (this.excluindo() || this.salvando()) return;
+
     this.erroExclusao.set('');
     this.turmaSelecionada.set(turma);
     this.confirmModal?.open();

@@ -144,23 +144,21 @@ describe('AdicionarAnotacoes', () => {
     expect(component.salvando()).toBeFalse();
   });
 
-  it('deve ignorar resposta obsoleta de alunos quando o usuário volta para turmas', () => {
+  it('deve cancelar a requisição de alunos quando o usuário volta para turmas', () => {
     component.selecionarTurma({ id: 3, name: 'Turma C' });
 
     // Requisição ainda pendente — usuário volta para a lista de turmas.
+    // O takeUntil interno cancela a requisição real (não há resposta
+    // tardia para descartar: o stream upstream é encerrado no cliente).
+    const request = httpMock.expectOne(`${api_service}/classrooms/3/students`);
     component.voltarTurma();
-    expect(component.etapa()).toBe('turma');
-
-    // Resposta tardia chega após o voltar. O guard de geração (que foi
-    // incrementado em voltarTurma) descarta a resposta: a etapa NÃO avança
-    // e o estado dos alunos não é aplicado com dados de seleção antiga.
-    httpMock.expectOne(`${api_service}/classrooms/3/students`)
-      .flush({ students: [{ id: 8, name: 'Aluno C' }] });
     fixture.detectChanges();
 
     expect(component.etapa()).toBe('turma');
+    expect(request.cancelled).toBeTrue();
 
-    // Novo fluxo completo a partir de uma seleção válida.
+    // Novo fluxo completo a partir de uma seleção válida: o fluxo continua
+    // vivo após o cancelamento e aceita novas emissões.
     component.selecionarTurma({ id: 4, name: 'Turma D' });
     expect(component.alunoSelecionado()).toBeNull();
 
@@ -241,5 +239,68 @@ describe('AdicionarAnotacoes', () => {
     httpMock.expectOne(`${api_service}/notes`).flush(null);
 
     expect(component.salvando()).toBeFalse();
+  });
+
+  it('deve proteger o contexto de escrita: resposta do aluno A não limpa o form do aluno B', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+
+    // Fluxo professor: carregar alunos da turma para chegar à etapa 'form'.
+    component.selecionarTurma({ id: 1, name: 'Turma A' });
+    httpMock.expectOne(`${api_service}/classrooms/1/students`)
+      .flush({ students: [{ id: 5, name: 'Aluno A' }] });
+    component.selecionarAluno({ id: 5, name: 'Aluno A' });
+    expect(component.etapa()).toBe('form');
+
+    // Escrita iniciada para o aluno A (requisição fica pendente).
+    component.salvarAnotacao({ texto: 'Nota do A', privado: false, imagem: null });
+    const reqA = httpMock.expectOne(`${api_service}/notes`);
+
+    // Guard de contexto: enquanto há escrita pendente, a troca de aluno fica
+    // BLOQUEADA (a resposta de A não pode limpar o form do aluno B).
+    component.selecionarAluno({ id: 6, name: 'Aluno B' });
+    expect(component.alunoSelecionado()?.id).toBe(5);
+
+    reqA.flush(null);
+
+    expect(component.salvando()).toBeFalse();
+    expect(component.etapa()).toBe('form');
+    expect(component.alunoSelecionado()?.id).toBe(5);
+
+    // Após a escrita completar, a troca de aluno é permitida.
+    component.selecionarAluno({ id: 6, name: 'Aluno B' });
+    expect(component.alunoSelecionado()?.id).toBe(6);
+    expect(component.etapa()).toBe('form');
+  });
+
+  it('deve bloquear troca de contexto durante escrita pendente', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+
+    // Fluxo professor: carregar alunos da turma para chegar à etapa 'form'.
+    component.selecionarTurma({ id: 1, name: 'Turma A' });
+    httpMock.expectOne(`${api_service}/classrooms/1/students`)
+      .flush({ students: [{ id: 5, name: 'Aluno A' }] });
+    component.selecionarAluno({ id: 5, name: 'Aluno A' });
+    expect(component.etapa()).toBe('form');
+
+    component.salvarAnotacao({ texto: 'Nota do A', privado: false, imagem: null });
+    // expectOne confirma que a requisição foi disparada (sem flush: fica
+    // pendente até o fim do teste, quando o verify do afterEach a consome).
+
+    // Guard de contexto: enquanto há escrita pendente, a troca de aluno e
+    // a navegação de volta ficam bloqueadas.
+    component.selecionarAluno({ id: 6, name: 'Aluno B' });
+    expect(component.alunoSelecionado()?.id).toBe(5);
+
+    component.voltarAluno();
+    expect(component.etapa()).toBe('form');
+
+    // A escrita em si não é cancelada (o servidor pode ter processado);
+    // apenas os efeitos colaterais são suprimidos fora do contexto.
+    // O flush encerra a requisição pendente antes do verify do afterEach.
+    httpMock.expectOne(`${api_service}/notes`).flush(null);
   });
 });

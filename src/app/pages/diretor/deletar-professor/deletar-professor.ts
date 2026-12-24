@@ -78,6 +78,10 @@ export class DeletarProfessor implements OnInit {
   }
 
   abrirModal(professor: TeacherResponseDTO): void {
+    // Bloqueia abrir uma nova confirmação enquanto uma exclusão está
+    // pendente: evita que a resposta da exclusão de A atue no modal de B.
+    if (this.excluindo()) return;
+
     this.erroExclusao.set('');
     this.professorSelecionado = professor;
     this.confirmModal?.open();

@@ -9,6 +9,11 @@ import { HttpErrorResponse } from '@angular/common/http';
 /** Shapes possíveis do corpo de erro da API. */
 export type ErrorBody = string | Record<string, unknown> | null | undefined;
 
+/** Verifica se um valor é um corpo de erro aceitável (string ou objeto plano). */
+function isSupportedBody(value: unknown): value is ErrorBody {
+  return isNonEmptyString(value) || isPlainObject(value);
+}
+
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
@@ -18,12 +23,20 @@ function isNonEmptyString(value: unknown): value is string {
  * Arrays e funções não carregam campos de mensagem confiáveis e, portanto,
  * caem no fallback — sem nenhum cast no caminho.
  */
+/**
+ * Type guard de objeto plano: valor não-null que não é array, função nem
+ * instância de `Error` (instâncias de Error têm `message` próprio, mas o
+ * contrato de `messageFromBody` só vale para CORPOS de erro — o tratamento
+ * de `Error` nativo é feito à parte, preservando a mensagem genérica
+ * "Network Error" no fallback).
+ */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === 'object' &&
     value !== null &&
     !Array.isArray(value) &&
-    typeof value !== 'function'
+    typeof value !== 'function' &&
+    !(value instanceof Error)
   );
 }
 
@@ -57,7 +70,8 @@ function messageFromBody(body: ErrorBody): string | null {
  * Extrai uma mensagem de erro de forma tolerante. Contratos aceitos:
  *
  * - `HttpErrorResponse` → usa o próprio corpo (`error`);
- * - objeto plano com campo `error` → usa esse campo (ex.: `{ error: { message } }`);
+ * - objeto plano com `message`, `errors` ou `error` → mensagem legível
+ *   (ex.: `{ message: 'Falha' }` → 'Falha'; `{ errors: ['A', 'B'] }` → 'A, B');
  * - `Error` nativo com mensagem específica → usa `error.message`;
  * - **string não vazia** → usada diretamente como mensagem;
  * - qualquer outro valor (null, números, arrays, objetos sem campos
@@ -65,11 +79,19 @@ function messageFromBody(body: ErrorBody): string | null {
  */
 export function extractErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof HttpErrorResponse) {
-    return messageFromBody((error.error as unknown) as ErrorBody) ?? fallback;
+    const body = error.error;
+    return isSupportedBody(body) ? messageFromBody(body) ?? fallback : fallback;
   }
 
-  if (isPlainObject(error) && 'error' in error) {
-    return messageFromBody(error['error'] as ErrorBody) ?? fallback;
+  if (isPlainObject(error)) {
+    if ('error' in error) {
+      const nested = error['error'];
+      if (isSupportedBody(nested)) {
+        return messageFromBody(nested) ?? fallback;
+      }
+    }
+    // Objeto plano direto com message/errors no nível raiz.
+    return messageFromBody(error) ?? fallback;
   }
 
   // `Error` nativo: só aproveita quando a mensagem é específica

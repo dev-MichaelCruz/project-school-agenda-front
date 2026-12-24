@@ -151,4 +151,48 @@ describe('GerenciarTurmas', () => {
     httpMock.expectNone(() => true);
     expect(component.excluindo()).toBeFalse();
   });
+
+  it('deve isolar a exclusão pendente: abrirModalExcluir de outra turma é bloqueado', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
+
+    const turmaA = { id: 1, name: 'Turma A' };
+    const turmaB = { id: 2, name: 'Turma B' };
+
+    // Exclusão de A inicia (requisição pendente).
+    component.abrirModalExcluir(turmaA);
+    component.confirmarExclusao();
+    const reqA = httpMock.expectOne(`${api_service}/director/classrooms/1`);
+
+    // Guard de contexto: enquanto a exclusão de A está pendente, abrir a
+    // confirmação de B é bloqueado — a resposta de A não pode agir no
+    // modal/estado de B.
+    component.abrirModalExcluir(turmaB);
+    expect(component.turmaSelecionada()).toEqual(turmaA);
+
+    // Após a resposta de A, o fluxo continua normal.
+    reqA.flush(null);
+    component.abrirModalExcluir(turmaB);
+    expect(component.turmaSelecionada()).toEqual(turmaB);
+    expect(component.erroExclusao()).toBe('');
+  });
+
+  it('deve bloquear abrirModalExcluir durante cadastro pendente', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
+
+    component.form.patchValue({ turma: 'Turma C' });
+    component.cadastrar();
+    const reqPost = httpMock.expectOne(`${api_service}/director/classrooms`);
+    expect(reqPost.request.method).toBe('POST');
+
+    // Guard de contexto: enquanto o cadastro está pendente, abrir a
+    // confirmação de exclusão é bloqueado.
+    component.abrirModalExcluir({ id: 1, name: 'Turma A' });
+    expect(component.turmaSelecionada()).toBeNull();
+
+    // Conclui o cadastro (com a recarga subsequente).
+    reqPost.flush({ id: 3, name: 'Turma C' });
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
+  });
 });

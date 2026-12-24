@@ -4,7 +4,7 @@ import {
   createBootstrapModal,
   dispatchModalDisposed,
   getBootstrap,
-  modalHiddenEvents,
+  modalLifecycleEvents,
   scheduleWhenModalsReady,
 } from './bootstrap-modal';
 
@@ -55,27 +55,43 @@ describe('bootstrap-modal', () => {
   });
 
   describe('beginModalClosing + scheduleWhenModalsReady', () => {
+    let element: HTMLElement;
+
+    beforeEach(() => {
+      element = document.createElement('div');
+      document.body.appendChild(element);
+    });
+
+    afterEach(() => {
+      element.remove();
+    });
+
     it('executa a ação imediatamente quando nenhum modal está fechando', () => {
       let executed = false;
       scheduleWhenModalsReady(() => (executed = true));
       expect(executed).toBeTrue();
     });
 
-    it('adia a ação até o evento hidden.bs.modal', () => {
-      beginModalClosing();
+    it('adia a ação até o hidden do MESMO modal que iniciou o fechamento', () => {
+      beginModalClosing(element);
 
       let executed = false;
       scheduleWhenModalsReady(() => (executed = true));
       expect(executed).toBeFalse();
 
-      document.dispatchEvent(new Event('hidden.bs.modal'));
+      // Hidden de OUTRO modal não libera a fila do modal em fechamento.
+      const other = document.createElement('div');
+      other.dispatchEvent(new Event('hidden.bs.modal'));
+      expect(executed).toBeFalse();
+
+      element.dispatchEvent(new Event('hidden.bs.modal'));
       expect(executed).toBeTrue();
     });
 
     it('adia a ação e a executa no timeout de segurança se hidden nunca vier', () => {
       jasmine.clock().install();
       try {
-        beginModalClosing();
+        beginModalClosing(element);
 
         let executed = false;
         scheduleWhenModalsReady(() => (executed = true));
@@ -90,8 +106,8 @@ describe('bootstrap-modal', () => {
     });
 
     it('após o fechamento concluído, novas aberturas são imediatas', () => {
-      beginModalClosing();
-      document.dispatchEvent(new Event('hidden.bs.modal'));
+      beginModalClosing(element);
+      element.dispatchEvent(new Event('hidden.bs.modal'));
 
       let executed = false;
       scheduleWhenModalsReady(() => (executed = true));
@@ -101,7 +117,7 @@ describe('bootstrap-modal', () => {
     it('cancelamento impede a ação de disparar após o componente ser destruído', () => {
       jasmine.clock().install();
       try {
-        beginModalClosing();
+        beginModalClosing(element);
 
         let executed = false;
         const cancel = scheduleWhenModalsReady(() => (executed = true));
@@ -110,7 +126,7 @@ describe('bootstrap-modal', () => {
         cancel();
 
         // Mesmo com hidden e timeout de segurança, a ação cancelada não roda.
-        document.dispatchEvent(new Event('hidden.bs.modal'));
+        element.dispatchEvent(new Event('hidden.bs.modal'));
         jasmine.clock().tick(400);
         expect(executed).toBeFalse();
       } finally {
@@ -119,7 +135,7 @@ describe('bootstrap-modal', () => {
     });
   });
 
-  describe('modalHiddenEvents', () => {
+  describe('modalLifecycleEvents', () => {
     let element: HTMLElement;
 
     beforeEach(() => {
@@ -127,22 +143,25 @@ describe('bootstrap-modal', () => {
       document.body.appendChild(element);
     });
 
-    it('emite no evento hidden.bs.modal do elemento', () => {
-      let emissions = 0;
-      modalHiddenEvents(element).subscribe(() => emissions++);
-
-      element.dispatchEvent(new Event('hidden.bs.modal'));
-      expect(emissions).toBe(1);
-
-      element.dispatchEvent(new Event('hidden.bs.modal'));
-      expect(emissions).toBe(2);
+    afterEach(() => {
+      element.remove();
     });
 
-    it('não emite no hidden de outro elemento', () => {
+    it('emite hide no hide.bs.modal e hidden no hidden.bs.modal do elemento', () => {
+      const phases: string[] = [];
+      modalLifecycleEvents(element).subscribe((phase) => phases.push(phase));
+
+      element.dispatchEvent(new Event('hide.bs.modal'));
+      element.dispatchEvent(new Event('hidden.bs.modal'));
+      expect(phases).toEqual(['hide', 'hidden']);
+    });
+
+    it('não emite eventos de outro elemento (listeners por elemento)', () => {
       let emissions = 0;
-      modalHiddenEvents(element).subscribe(() => emissions++);
+      modalLifecycleEvents(element).subscribe(() => emissions++);
 
       const other = document.createElement('div');
+      other.dispatchEvent(new Event('hide.bs.modal'));
       other.dispatchEvent(new Event('hidden.bs.modal'));
       expect(emissions).toBe(0);
     });
@@ -158,7 +177,7 @@ describe('bootstrap-modal', () => {
 
       let emissions = 0;
       let completed = false;
-      modalHiddenEvents(element).subscribe({
+      modalLifecycleEvents(element).subscribe({
         next: () => emissions++,
         complete: () => (completed = true),
       });
@@ -176,30 +195,30 @@ describe('bootstrap-modal', () => {
       backdrop.remove();
     });
 
-    it('sequência hide → hidden → show não emite extra nem interfere', () => {
-      // Simula a sequência de eventos de um ciclo de fechamento/abertura:
-      // o hidden do elemento emite, e um disposed posterior apenas completa.
-      let emissions = 0;
+    it('sequência hide → hidden → disposed emite as duas fases e depois completa', () => {
+      const phases: string[] = [];
       let completed = false;
-      modalHiddenEvents(element).subscribe({
-        next: () => emissions++,
+      modalLifecycleEvents(element).subscribe({
+        next: (phase) => phases.push(phase),
         complete: () => (completed = true),
       });
 
+      element.dispatchEvent(new Event('hide.bs.modal'));
       element.dispatchEvent(new Event('hidden.bs.modal'));
-      expect(emissions).toBe(1);
+      expect(phases).toEqual(['hide', 'hidden']);
       expect(completed).toBeFalse();
 
       dispatchModalDisposed(element);
-      expect(emissions).toBe(1);
+      expect(phases).toEqual(['hide', 'hidden']);
       expect(completed).toBeTrue();
     });
 
     it('para de observar após unsubscribe', () => {
       let emissions = 0;
-      const sub = modalHiddenEvents(element).subscribe(() => emissions++);
+      const sub = modalLifecycleEvents(element).subscribe(() => emissions++);
 
       sub.unsubscribe();
+      element.dispatchEvent(new Event('hide.bs.modal'));
       element.dispatchEvent(new Event('hidden.bs.modal'));
       expect(emissions).toBe(0);
     });

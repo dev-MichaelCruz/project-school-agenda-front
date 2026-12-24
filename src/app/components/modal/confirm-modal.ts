@@ -19,7 +19,7 @@ import {
   beginModalClosing,
   createBootstrapModal,
   dispatchModalDisposed,
-  modalHiddenEvents,
+  modalLifecycleEvents,
   scheduleWhenModalsReady,
 } from '../../utils/bootstrap-modal';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -60,6 +60,7 @@ let nextId = 1;
       aria-hidden="true"
       [attr.aria-labelledby]="titleId"
       [attr.aria-describedby]="descriptionId"
+      [fecharBloqueado]="pending()"
     >
       <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -68,8 +69,9 @@ let nextId = 1;
             <button
               type="button"
               class="btn-close"
+              [attr.aria-label]="pending() ? 'Fechamento bloqueado durante exclusão' : 'Fechar confirmação'"
+              [disabled]="pending()"
               data-bs-dismiss="modal"
-              aria-label="Fechar confirmação"
             ></button>
           </div>
 
@@ -83,7 +85,12 @@ let nextId = 1;
           </div>
 
           <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              [disabled]="pending()"
+              data-bs-dismiss="modal"
+            >
               Cancelar
             </button>
             <button
@@ -135,31 +142,65 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
     const element = this.modalElement.nativeElement;
     this.modalInstance = createBootstrapModal(element);
 
-    // Sincroniza a visibilidade após fechamento por ESC ou backdrop.
-    modalHiddenEvents(element)
+    // Coordenação por fases do serial de fechamento:
+    // - `hide.bs.modal` → inicia o fechamento (beginModalClosing marca o
+    //   serial como pendente ANTES da animação terminar);
+    // - `hidden.bs.modal` → sincroniza a visibilidade; a liberação da fila
+    //   é feita pelo serial no mesmo evento hidden deste elemento.
+    // Listeners por elemento: o ciclo de outro modal nunca interfere.
+    modalLifecycleEvents(element)
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        // Marca o fechamento ANTES de qualquer listener de hidden: assim,
-        // se outro modal abrir no mesmo ciclo (ex.: suítes de teste que
-        // criam e destroem componentes em sequência), o serial já está
-        // pendente e o show() é adiado corretamente.
-        beginModalClosing();
+      .subscribe((phase) => {
+        if (phase === 'hide') {
+          beginModalClosing(element);
+          return;
+        }
         this.visivel.set(false);
       });
   }
 
   /** Abre o modal de confirmação, respeitando a fila de fechamento. */
   open(): void {
+    // Bloqueia reabertura durante operação pendente: a resposta da
+    // operação anterior nunca deve redesenhar/reabrir este modal.
+    if (this.pending()) return;
+
     // Cancela agendamento anterior pendente (evita show duplicado).
     this.cancelScheduledOpen?.();
+
+    // Execução síncrona (nenhum modal em fechamento): o callback dispara
+    // IMEDIATAMENTE e o scheduleWhenModalsReady retorna no-op. Nesse caso
+    // NÃO guardamos cancelamento — assim o close() posterior chama hide()
+    // de fato em vez de "cancelar" um no-op e deixar o modal visível.
+    let sincrono = false;
     this.cancelScheduledOpen = scheduleWhenModalsReady(() => {
+      // Abertura agendada já disparou: não há mais nada a cancelar.
+      this.cancelScheduledOpen = undefined;
       this.visivel.set(true);
       this.modalInstance?.show();
+      sincrono = true;
     });
+    if (sincrono) {
+      this.cancelScheduledOpen = undefined;
+    }
   }
 
-  /** Fecha o modal de confirmação. */
+  /**
+   * Fecha o modal de confirmação. Se houver abertura agendada (open()
+   * chamado antes de show() disparar), cancela o agendamento em vez de
+   * chamar hide() em um modal que nunca abriu. Durante operação pendente o
+   * fechamento é bloqueado: o modal continua visível até a operação
+   * terminar (sucesso fecha via close(), erro mantém com mensagem inline).
+   */
   close(): void {
+    if (this.pending()) return;
+
+    if (this.cancelScheduledOpen) {
+      this.cancelScheduledOpen();
+      this.cancelScheduledOpen = undefined;
+      return;
+    }
+
     this.modalInstance?.hide();
   }
 

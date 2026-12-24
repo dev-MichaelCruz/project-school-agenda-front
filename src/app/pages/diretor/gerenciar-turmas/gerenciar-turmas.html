@@ -61,6 +61,7 @@
                   type="button"
                   [attr.aria-label]="'Excluir turma ' + turma.name"
                   class="btn btn-delete btn-danger btn-rounded"
+                  [disabled]="excluindo()"
                   (click)="abrirModalExcluir(turma)"
                 >
                   <i class="bi bi-trash" aria-hidden="true"></i>

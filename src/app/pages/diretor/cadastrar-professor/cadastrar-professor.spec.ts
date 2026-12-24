@@ -160,4 +160,53 @@ describe('CadastrarProfessor', () => {
     expect(component.classrooms.length).toBe(1);
     expect(component.classrooms.at(0).value).toBeNull();
   });
+
+  it('deve permitir nova tentativa bem-sucedida após HTTP 500 no carregamento de turmas', () => {
+    fixture.detectChanges();
+
+    // Primeira tentativa falha com 500 → estado de erro visível.
+    httpMock
+      .expectOne(`${api_service}/director/classrooms`)
+      .flush('Erro', { status: 500, statusText: 'Server Error' });
+    expect(component.estadoTurmas()).toBe('error');
+
+    // Retry: carregarTurmas() é um método dedicado (não o ngOnInit),
+    // exatamente como o botão de recarga do template invokes.
+    component.carregarTurmas();
+    expect(component.estadoTurmas()).toBe('loading');
+
+    httpMock
+      .expectOne(`${api_service}/director/classrooms`)
+      .flush([{ id: 1, name: 'Turma A' }]);
+
+    expect(component.estadoTurmas()).toBe('loaded');
+    expect(component.availableClassrooms().length).toBe(1);
+    expect(component.availableClassrooms()[0].name).toBe('Turma A');
+  });
+
+  it('deve bloquear submit duplicado enquanto o cadastro está pendente', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([{ id: 1, name: 'Turma A' }]);
+
+    component.form.patchValue({
+      name: 'João',
+      lastName: 'Silva',
+      email: 'joao@test.com',
+      password: '123456'
+    });
+    component.classrooms.at(0).setValue(1);
+
+    component.register();
+    expect(component.salvando()).toBeTrue();
+    const req = httpMock.expectOne(`${api_service}/director/teachers`);
+
+    // Segundo submit com a requisição pendente não dispara outra POST:
+    // a primeira requisição já foi consumida pelo expectOne acima, então
+    // não deve haver nenhuma requisição adicional aberta.
+    component.register();
+    httpMock.expectNone(() => true);
+
+    req.flush({ name: 'Prof. João' });
+    expect(component.salvando()).toBeFalse();
+  });
 });
