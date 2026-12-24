@@ -138,6 +138,33 @@ describe('CadastrarFamilia', () => {
     expect(component.salvando()).toBeFalse();
   });
 
+  it('should send numeric classroomId in the payload (no string coercion)', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([{ id: 7, name: 'Turma G' }]);
+
+    component.form.patchValue({
+      name: 'João',
+      lastName: 'Silva',
+      email: 'joao@test.com',
+      password: '123456'
+    });
+
+    component.children.at(0).patchValue({
+      name: 'Maria',
+      gender: 'F',
+      birthDate: '2020-01-01',
+      classroomId: 7
+    });
+
+    component.register();
+
+    const req = httpMock.expectOne(`${api_service}/director/families`);
+    const body = req.request.body as { children: { classroomId: unknown }[] };
+    expect(typeof body.children[0].classroomId).toBe('number');
+    expect(body.children[0].classroomId).toBe(7);
+    req.flush({ name: 'Família Silva' });
+  });
+
   it('should handle error when registering family fails', () => {
     fixture.detectChanges();
     httpMock.expectOne(`${api_service}/director/classrooms`).flush([{ id: 1, name: 'Turma A' }]);
@@ -169,7 +196,9 @@ describe('CadastrarFamilia', () => {
 
     component.register();
 
+    // O guard impede a requisição e o estado de envio nunca liga.
     httpMock.expectNone(() => true);
+    expect(component.salvando()).toBeFalse();
   });
 
   it('should reset form after successful registration', () => {

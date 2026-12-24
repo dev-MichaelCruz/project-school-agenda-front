@@ -65,7 +65,9 @@ describe('GerenciarTurmas', () => {
 
     component.cadastrar();
 
+    // O guard impede a requisição e o estado de envio nunca liga.
     httpMock.expectNone(() => true);
+    expect(component.salvando()).toBeFalse();
   });
 
   it('should cadastrar turma successfully', () => {
@@ -145,6 +147,8 @@ describe('GerenciarTurmas', () => {
   it('should not delete when no turma is selected', () => {
     component.confirmarExclusao();
 
+    // O guard impede a requisição e o estado de exclusão nunca liga.
     httpMock.expectNone(() => true);
+    expect(component.excluindo()).toBeFalse();
   });
 });

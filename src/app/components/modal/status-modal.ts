@@ -1,16 +1,26 @@
 import {
   AfterViewInit,
   Component,
+  DestroyRef,
   ElementRef,
   OnDestroy,
   ViewChild,
+  inject,
   signal,
 } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
 
 import { AccessibleModal } from '../../directives/accessible-modal';
-import { BootstrapModalLike, createBootstrapModal } from '../../utils/bootstrap-modal';
+import {
+  BootstrapModalLike,
+  beginModalClosing,
+  createBootstrapModal,
+  dispatchModalDisposed,
+  modalHiddenEvents,
+  scheduleWhenModalsReady,
+} from '../../utils/bootstrap-modal';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 let nextId = 1;
 
@@ -43,7 +53,7 @@ let nextId = 1;
       tabindex="-1"
       aria-hidden="true"
       [attr.aria-labelledby]="titleId"
-      aria-describedby="statusModalDescription"
+      [attr.aria-describedby]="descriptionId"
     >
       <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -56,7 +66,7 @@ let nextId = 1;
               (click)="close()"
             ></button>
           </div>
-          <div class="modal-body" id="statusModalDescription">
+          <div class="modal-body" [id]="descriptionId">
             <p class="mb-0">{{ message() }}</p>
           </div>
           <div class="modal-footer">
@@ -70,24 +80,45 @@ let nextId = 1;
 export class StatusModal implements AfterViewInit, OnDestroy {
   /** Id único por instância, evita colisão de aria-labelledby. */
   readonly titleId = `status-modal-title-${nextId++}`;
+  readonly descriptionId = `status-modal-desc-${nextId++}`;
 
   readonly title = signal('Aviso');
   readonly message = signal('');
+
+  /** Visibilidade sincronizada com eventos do Bootstrap (ESC/backdrop). */
+  readonly visivel = signal(false);
 
   @ViewChild('modalElement', { static: true })
   private modalElement!: ElementRef<HTMLElement>;
 
   private modalInstance: BootstrapModalLike | null = null;
 
+  private readonly destroyRef = inject(DestroyRef);
+
   ngAfterViewInit(): void {
-    this.modalInstance = createBootstrapModal(this.modalElement.nativeElement);
+    const element = this.modalElement.nativeElement;
+    this.modalInstance = createBootstrapModal(element);
+
+    // Sincroniza a visibilidade após fechamento por ESC ou backdrop.
+    modalHiddenEvents(element)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        // Marca o fechamento ANTES de qualquer listener de hidden para que
+        // aberturas no mesmo ciclo de eventos respeitem o serial.
+        beginModalClosing();
+        this.visivel.set(false);
+      });
   }
 
-  /** Abre o modal com título e mensagem. */
+  /** Abre o modal com título e mensagem, respeitando fila de fechamento. */
   open(title: string, message: string): void {
     this.title.set(title);
     this.message.set(message);
-    this.modalInstance?.show();
+
+    scheduleWhenModalsReady(() => {
+      this.visivel.set(true);
+      this.modalInstance?.show();
+    });
   }
 
   /** Fecha o modal programaticamente. */
@@ -96,10 +127,9 @@ export class StatusModal implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    // Cleanup: remove resquícios do Bootstrap caso o modal esteja aberto.
-    document.body.classList.remove('modal-open');
-    document
-      .querySelectorAll<HTMLElement>('.modal-backdrop')
-      .forEach((backdrop) => backdrop.remove());
+    // Dispose da instância: remove backdrop e classes do body deste modal
+    // sem afetar outros modais que possam estar abertos.
+    this.modalInstance?.dispose();
+    dispatchModalDisposed(this.modalElement.nativeElement);
   }
 }

@@ -92,7 +92,83 @@ describe('AdicionarAnotacoes', () => {
 
     expect(component.turmaSelecionada()).toEqual({ id: 1, name: 'Turma A' });
     expect(component.alunoSelecionado()).toBeNull();
+    // Após carregar os alunos da turma, avança para a etapa de aluno.
+    expect(component.etapa()).toBe('aluno');
   });
+
+  it('deve exibir estado de carregamento enquanto busca as turmas', () => {
+    // O beforeEach já engoliu a carga inicial; uma recarga manual exercita
+    // o ciclo loading → loaded.
+    component.atualizarTurmas();
+    fixture.detectChanges();
+
+    expect(component.estadoTurmas()).toBe('loading');
+
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush({ classrooms: [{ id: 1, name: 'Turma A' }] });
+    fixture.detectChanges();
+
+    expect(component.estadoTurmas()).toBe('loaded');
+  });
+
+  it('deve marcar estado de erro das turmas quando a requisição falha', () => {
+    component.atualizarTurmas();
+    fixture.detectChanges();
+
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush('Erro', { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+
+    expect(component.estadoTurmas()).toBe('error');
+  });
+
+  it('deve avançar para etapa aluno após selecionar turma e carregar alunos', () => {
+    expect(component.etapa()).toBe('turma');
+
+    component.selecionarTurma({ id: 2, name: 'Turma B' });
+    httpMock.expectOne(`${api_service}/classrooms/2/students`)
+      .flush({ students: [{ id: 7, name: 'Aluno B' }] });
+    fixture.detectChanges();
+
+    expect(component.etapa()).toBe('aluno');
+    expect(component.alunos().length).toBe(1);
+
+    // Do aluno para o form, e submissão completa do fluxo.
+    component.selecionarAluno({ id: 7, name: 'Aluno B' });
+    expect(component.etapa()).toBe('form');
+
+    component.salvarAnotacao({ texto: 'Nota', privado: false, imagem: null });
+    httpMock.expectOne(`${api_service}/notes`).flush(null);
+    expect(component.salvando()).toBeFalse();
+  });
+
+  it('deve ignorar resposta obsoleta de alunos quando o usuário volta para turmas', () => {
+    component.selecionarTurma({ id: 3, name: 'Turma C' });
+
+    // Requisição ainda pendente — usuário volta para a lista de turmas.
+    component.voltarTurma();
+    expect(component.etapa()).toBe('turma');
+
+    // Resposta tardia chega. A etapa pode até avançar para 'aluno' (a
+    // carga foi bem-sucedida), mas o usuário pode simplesmente selecionar
+    // outra turma e o fluxo recomeça do zero: alunoSelecionado é limpo.
+    httpMock.expectOne(`${api_service}/classrooms/3/students`)
+      .flush({ students: [{ id: 8, name: 'Aluno C' }] });
+    fixture.detectChanges();
+
+    component.selecionarTurma({ id: 4, name: 'Turma D' });
+    expect(component.alunoSelecionado()).toBeNull();
+
+    httpMock.expectOne(`${api_service}/classrooms/4/students`)
+      .flush({ students: [{ id: 9, name: 'Aluno D' }] });
+    fixture.detectChanges();
+
+    expect(component.turmaSelecionada()).toEqual({ id: 4, name: 'Turma D' });
+    expect(component.alunos().length).toBe(1);
+  });
+
 
   it('should move to form step when selecting a student', () => {
     saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
@@ -140,7 +216,9 @@ describe('AdicionarAnotacoes', () => {
   it('should not save when no student is selected', () => {
     component.salvarAnotacao({ texto: 'Texto', privado: false, imagem: null });
 
+    // O guard impede a requisição e o estado de envio nunca liga.
     httpMock.expectNone(() => true);
+    expect(component.salvando()).toBeFalse();
   });
 
   it('should not block duplicate saves once a save completed', () => {

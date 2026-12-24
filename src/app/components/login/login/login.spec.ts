@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { Router } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 
 import { Login } from './login';
 import { AuthService } from '../../../services/auth.service';
@@ -67,5 +67,31 @@ describe('Login', () => {
 
     expect(component.error()).toBe('Email ou senha inválidos');
     expect(navigateSpy).not.toHaveBeenCalled();
+    expect(component.enviando()).toBeFalse();
+  });
+
+  it('deve bloquear envio duplicado enquanto o login está pendente', () => {
+    // Retorno "pendente": um Observable que nunca emite nem completa.
+    const pendente$ = new Observable<never>(() => { /* mantém a assinatura pendente */ });
+    authMock.login.and.returnValue(pendente$);
+
+    component.form.setValue({ email: 'a@b.com', password: '123456' });
+    component.onSubmit();
+
+    expect(authMock.login).toHaveBeenCalledTimes(1);
+    expect(component.enviando()).toBeTrue();
+
+    // Segunda tentativa com requisição pendente: não dispara novo login.
+    component.onSubmit();
+    expect(authMock.login).toHaveBeenCalledTimes(1);
+  });
+
+  it('deve limpar o formulário ao resetar', () => {
+    component.form.setValue({ email: 'a@b.com', password: '123456' });
+    component.form.reset();
+
+    expect(component.form.value.email).toBe('');
+    expect(component.form.value.password).toBe('');
+    expect(component.form.touched).toBeFalse();
   });
 });

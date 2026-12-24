@@ -13,6 +13,7 @@ import { FamilyService } from '../../../services/family/family.service';
 import { FamilyResponseDTO } from '../../../models/family.dto';
 import { ConfirmModal } from '../../../components/modal/confirm-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
+import { extractErrorMessage } from '../../../utils/http-error';
 
 @Component({
   selector: 'app-deletar-familia',
@@ -109,9 +110,11 @@ export class DeletarFamilia implements OnInit {
           focusMainHeading();
         },
 
-        error: () => {
+        error: (err: unknown) => {
           this.excluindo.set(false);
-          this.erroExclusao.set('Não foi possível excluir a família. Tente novamente.');
+          this.erroExclusao.set(
+            extractErrorMessage(err, 'Não foi possível excluir a família. Tente novamente.'),
+          );
         },
       });
   }

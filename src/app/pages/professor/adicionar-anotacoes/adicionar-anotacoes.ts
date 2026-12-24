@@ -10,7 +10,7 @@ import {
 import { CommonModule } from '@angular/common';
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, switchMap } from 'rxjs';
+import { Subject, switchMap, map, timeout, TimeoutError } from 'rxjs';
 
 import { SelecionarTurmaComponent } from './selecionar-turma/selecionar-turma.component';
 import { SelecionarAlunoComponent } from './selecionar-aluno/selecionar-aluno.component';
@@ -29,6 +29,8 @@ import { ClassroomsService } from '../../../services/classrooms/classrooms.servi
 import { Classroom } from '../../../models/classrooms.dto';
 import { SelectableAluno } from '../../../models/selectable';
 import { StatusModal } from '../../../components/modal/status-modal';
+import { DataFeedback } from '../../../components/data-feedback/data-feedback';
+import { DATA_LOAD_TIMEOUT_MS, DataLoadState } from '../../../utils/data-load-state';
 import { focusMainHeading } from '../../../utils/focus-management';
 
 @Component({
@@ -40,6 +42,7 @@ import { focusMainHeading } from '../../../utils/focus-management';
     SelecionarAlunoComponent,
     FormAdicionarAnotacaoComponent,
     StatusModal,
+    DataFeedback,
   ],
   templateUrl: './adicionar-anotacoes.html',
 })
@@ -67,6 +70,12 @@ export class AdicionarAnotacoes {
   /** Bloqueia envios duplicados enquanto a requisição está pendente. */
   readonly salvando = signal(false);
 
+  /** Estado de carregamento das turmas (etapa 'turma'). */
+  readonly estadoTurmas = signal<DataLoadState>('idle');
+
+  /** Estado de carregamento dos alunos (etapa 'aluno'). */
+  readonly estadoAlunos = signal<DataLoadState>('idle');
+
   @ViewChild('statusModal', { static: true })
   readonly statusModal?: StatusModal;
 
@@ -79,22 +88,51 @@ export class AdicionarAnotacoes {
    */
   private readonly carregarAlunos$ = new Subject<number | 'meus'>();
 
+  /** Evita reentrância enquanto a carga de turmas está pendente. */
+  private turmasCarregando = false;
+
   constructor() {
     this.carregarAlunos$.pipe(
-      switchMap((origem) =>
-        origem === 'meus'
-          ? this.studentsService.myStudents()
-          : this.studentsService.getByClassroom(origem),
-      ),
+      switchMap((origem) => {
+        const carga$ =
+          origem === 'meus'
+            ? this.studentsService.myStudents()
+            : this.studentsService.getByClassroom(origem);
+
+        // Propaga a origem junto com os alunos para o handler de next.
+        return carga$.pipe(timeout(DATA_LOAD_TIMEOUT_MS), map(() => origem));
+      }),
       takeUntilDestroyed(this.destroyRef),
-    ).subscribe({ error: () => this.abrirModal('Erro', 'Erro ao carregar alunos.') });
+    ).subscribe({
+      next: (origem) => {
+        // Após carregar os alunos de uma turma selecionada, avança para a
+        // etapa de seleção de aluno (fluxo professor). Para 'meus', a etapa
+        // já é 'aluno' desde o início (fluxo responsável).
+        this.estadoAlunos.set('loaded');
+        if (origem !== 'meus' && this.role() === roleEnum.TEACHER) {
+          this.etapa.set('aluno');
+        }
+      },
+      error: (err: unknown) => {
+        this.estadoAlunos.set(err instanceof TimeoutError ? 'timeout' : 'error');
+        this.abrirModal('Erro', 'Erro ao carregar alunos.');
+      },
+    });
 
     // switchMap: recarregamentos rápidos cancelam a requisição anterior.
     this.atualizacaoTurmas$.pipe(
-      switchMap(() => this.classroomsService.myClassrooms()),
+      switchMap(() => this.classroomsService.myClassrooms().pipe(timeout(DATA_LOAD_TIMEOUT_MS))),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      error: () => this.abrirModal('Erro', 'Não foi possível atualizar as turmas.'),
+      next: () => {
+        this.turmasCarregando = false;
+        this.estadoTurmas.set('loaded');
+      },
+      error: (err: unknown) => {
+        this.turmasCarregando = false;
+        this.estadoTurmas.set(err instanceof TimeoutError ? 'timeout' : 'error');
+        this.abrirModal('Erro', 'Não foi possível atualizar as turmas.');
+      },
     });
 
     effect(() => {
@@ -118,6 +156,7 @@ export class AdicionarAnotacoes {
   selecionarTurma(turma: Classroom): void {
     this.turmaSelecionada.set(turma);
     this.alunoSelecionado.set(null);
+    this.estadoAlunos.set('loading');
 
     // switchMap: uma nova seleção cancela a requisição obsoleta anterior.
     this.carregarAlunos$.next(turma.id);
@@ -127,6 +166,9 @@ export class AdicionarAnotacoes {
   private readonly atualizacaoTurmas$ = new Subject<void>();
 
   atualizarTurmas(): void {
+    if (this.turmasCarregando) return;
+    this.turmasCarregando = true;
+    this.estadoTurmas.set('loading');
     this.atualizacaoTurmas$.next();
   }
 

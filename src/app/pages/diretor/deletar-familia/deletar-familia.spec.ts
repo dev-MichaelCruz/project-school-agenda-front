@@ -103,11 +103,12 @@ describe('DeletarFamilia', () => {
 
   it('should not delete when no family is selected', () => {
     component.familiaSelecionada = null;
-    
+
     component.confirmarDelete();
 
-    // No request should be made
+    // O guard impede a requisição e o estado de exclusão nunca liga.
     httpMock.expectNone(() => true);
+    expect(component.excluindo()).toBeFalse();
   });
 
   it('should close toast and focus heading', () => {
@@ -121,9 +122,15 @@ describe('DeletarFamilia', () => {
   it('should prevent duplicate loading requests', () => {
     component.estadoDados.set('loading');
 
+    const spy = spyOn(
+      (component as unknown as { familyService: { list(): unknown } }).familyService,
+      'list',
+    );
+
     component.carregarFamilias();
 
-    // No request should be made when already loading
+    // Com a carga já em andamento, o guard impede uma nova requisição.
+    expect(spy).not.toHaveBeenCalled();
     httpMock.expectNone(() => true);
   });
 
@@ -134,7 +141,13 @@ describe('DeletarFamilia', () => {
     // ngAfterViewInit resolve o ViewChild e cria a instância do modal.
     // O stub encaminha show/hide para os spies do teste.
     (globalThis as any).bootstrap = {
-      Modal: class { show(): void { show(); } hide(): void { hide(); } },
+      Modal: class {
+        show(): void { show(); }
+        hide(): void { hide(); }
+        dispose(): void {}
+        on(): void {}
+        off(): void {}
+      },
     };
     try {
       // ngOnInit é disparado pelo primeiro fixture.detectChanges() (zoneless);

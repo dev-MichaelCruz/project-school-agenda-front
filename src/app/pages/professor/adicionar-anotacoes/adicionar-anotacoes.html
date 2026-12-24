@@ -1,21 +1,29 @@
 <div class="page-content p-4">
 
   @if (etapa() === 'turma') {
-    <app-selecionar-turma
-      [turmas]="turmas()"
-      (atualizar)="atualizarTurmas()"
-      (selecionar)="selecionarTurma($event)"
-    />
+    @if (estadoTurmas() !== 'loaded') {
+      <app-data-feedback [state]="estadoTurmas()" (retry)="atualizarTurmas()" />
+    } @else {
+      <app-selecionar-turma
+        [turmas]="turmas()"
+        (atualizar)="atualizarTurmas()"
+        (selecionar)="selecionarTurma($event)"
+      />
+    }
   }
 
   @if (etapa() === 'aluno') {
-    <app-selecionar-aluno
-      [alunos]="alunos()"
-      [role]="role()"
-      (atualizar)="atualizarAlunos()"
-      (selecionar)="selecionarAluno($event)"
-      (voltar)="voltarTurma()"
-    />
+    @if (estadoAlunos() !== 'loaded') {
+      <app-data-feedback [state]="estadoAlunos()" (retry)="atualizarAlunos()" />
+    } @else {
+      <app-selecionar-aluno
+        [alunos]="alunos()"
+        [role]="role()"
+        (atualizar)="atualizarAlunos()"
+        (selecionar)="selecionarAluno($event)"
+        (voltar)="voltarTurma()"
+      />
+    }
   }
 
   @if (etapa() === 'form') {

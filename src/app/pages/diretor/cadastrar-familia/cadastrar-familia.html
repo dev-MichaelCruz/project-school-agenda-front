@@ -147,10 +147,10 @@
 
           <select class="form-select" formControlName="classroomId"
             [id]="'class' + $index">
-            <option [value]="null">Selecione a turma</option>
+            <option [ngValue]="null">Selecione a turma</option>
 
             @for (classroom of classrooms(); track classroom.id) {
-            <option [value]="classroom.id">
+            <option [ngValue]="classroom.id">
               {{ classroom.name }}
             </option>
             }

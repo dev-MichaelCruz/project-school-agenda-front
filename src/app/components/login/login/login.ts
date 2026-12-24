@@ -25,24 +25,31 @@ export class Login {
   error = signal('');
   passwordVisible = signal(false);
 
-  form = this.fb.group({
+  /** Bloqueia envios duplicados enquanto a requisição de login está pendente. */
+  readonly enviando = signal(false);
+
+  form = this.fb.nonNullable.group({
     email: ['', [Validators.required, Validators.email]],
     password: ['', Validators.required],
   });
 
   onSubmit(): void {
-    if (this.form.invalid) {
+    if (this.form.invalid || this.enviando()) {
       this.form.markAllAsTouched();
       return;
     }
 
+    this.enviando.set(true);
+
     const { email, password } = this.form.getRawValue();
 
-    this.auth.login(email!, password!).subscribe({
+    this.auth.login(email, password).subscribe({
       next: (session) => {
+        this.enviando.set(false);
         this.router.navigate([homeRouteForRole(session.role)]);
       },
       error: () => {
+        this.enviando.set(false);
         this.error.set('Email ou senha inválidos');
       },
     });

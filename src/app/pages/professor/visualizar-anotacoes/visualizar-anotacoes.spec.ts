@@ -3,6 +3,8 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 
+import { DATA_LOAD_TIMEOUT_MS } from '../../../utils/data-load-state';
+
 import { VisualizarAnotacoesComponent } from './visualizar-anotacoes';
 import { AuthService } from '../../../services/auth.service';
 import { roleEnum } from '../../../types/role';
@@ -168,6 +170,34 @@ describe('VisualizarAnotacoesComponent', () => {
     httpMock.expectOne(`${api_service}/notes/student/5`).flush([]);
   });
 
+  it('should bloquear submit duplicado de marcarComoLida enquanto pendente', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/students/my/responsible`).flush([]);
+
+    component.selecionarAluno({ id: 5, name: 'Aluno A' });
+    httpMock.expectOne(`${api_service}/notes/student/5`).flush([
+      notaDTO({ id: 1, content: 'Nota 1', authorRole: 'TEACHER' })
+    ]);
+
+    component.selecionar(1);
+
+    component.marcarComoLida();
+
+    const req = httpMock.expectOne(`${api_service}/notes/1`);
+    expect(component.atualizandoLida()).toBeTrue();
+
+    // Segundo clique não pode disparar outra requisição.
+    component.marcarComoLida();
+    httpMock.expectNone(`${api_service}/notes/1`);
+
+    req.flush(null);
+    httpMock.expectOne(`${api_service}/notes/student/5`).flush([]);
+
+    expect(component.atualizandoLida()).toBeFalse();
+  });
+
   it('should clear selection when closing view', () => {
     saveSession({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
     authService['_session'].set({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
@@ -182,5 +212,88 @@ describe('VisualizarAnotacoesComponent', () => {
 
     expect(component.selecionadaId()).toBeNull();
     expect(component.anotacaoSelecionada()).toBeNull();
+  });
+
+  it('atualizarTurmas deve recarregar turmas via subscription única', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/classrooms/my/teacher`).flush({ classrooms: [] });
+
+    component.atualizarTurmas();
+    const req = httpMock.expectOne(`${api_service}/classrooms/my/teacher`);
+    req.flush({ classrooms: [{ id: 1, name: 'Turma A' }, { id: 2, name: 'Turma B' }] });
+
+    expect(component.turmas().length).toBe(2);
+  });
+
+  it('deve exibir estado de carregamento enquanto as turmas são buscadas', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+    // O effect que dispara a carga roda na detecção de alterações.
+    fixture.detectChanges();
+    fixture.detectChanges();
+
+    expect(component.estadoTurmas()).toBe('loading');
+
+    httpMock.expectOne(`${api_service}/classrooms/my/teacher`).flush({ classrooms: [] });
+    fixture.detectChanges();
+
+    expect(component.estadoTurmas()).toBe('loaded');
+  });
+
+  it('deve marcar estado de erro das turmas quando a requisição falha', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+
+    httpMock
+      .expectOne(`${api_service}/classrooms/my/teacher`)
+      .flush('Erro', { status: 500, statusText: 'Server Error' });
+
+    expect(component.estadoTurmas()).toBe('error');
+  });
+
+  it('deve marcar timeout no carregamento de alunos após o prazo', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/classrooms/my/teacher`).flush({ classrooms: [] });
+
+    jasmine.clock().install();
+    try {
+      component.selecionarTurma({ id: 1, name: 'Turma A' });
+      httpMock.expectOne(`${api_service}/classrooms/1/students`);
+
+      jasmine.clock().tick(DATA_LOAD_TIMEOUT_MS + 1);
+
+      expect(component.estadoAlunos()).toBe('timeout');
+    } finally {
+      jasmine.clock().uninstall();
+    }
+  });
+
+  it('deve descartar resposta obsoleta de alunos ao selecionar nova turma', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/classrooms/my/teacher`).flush({ classrooms: [] });
+
+    component.selecionarTurma({ id: 1, name: 'Turma A' });
+
+    // Responde a primeira seleção e em seguida dispara a segunda. O
+    // switchMap garante que apenas a última requisição define o estado
+    // final: respostas obsoletas não sobrescrevem alunos/turma.
+    httpMock.expectOne(`${api_service}/classrooms/1/students`)
+      .flush({ students: [{ id: 5, name: 'Aluno A' }] });
+
+    component.selecionarTurma({ id: 2, name: 'Turma B' });
+    const req = httpMock.expectOne(`${api_service}/classrooms/2/students`);
+    req.flush({ students: [{ id: 7, name: 'Aluno B' }] });
+    fixture.detectChanges();
+
+    expect(component.turmaSelecionada()).toEqual({ id: 2, name: 'Turma B' });
+    expect(component.alunos().length).toBe(1);
+    expect(component.etapa()).toBe('aluno');
   });
 });

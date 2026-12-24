@@ -1,9 +1,11 @@
 import {
   AfterViewInit,
   Component,
+  DestroyRef,
   ElementRef,
   OnDestroy,
   ViewChild,
+  inject,
   input,
   output,
   signal,
@@ -12,7 +14,15 @@ import {
 import { CommonModule } from '@angular/common';
 
 import { AccessibleModal } from '../../directives/accessible-modal';
-import { BootstrapModalLike, createBootstrapModal } from '../../utils/bootstrap-modal';
+import {
+  BootstrapModalLike,
+  beginModalClosing,
+  createBootstrapModal,
+  dispatchModalDisposed,
+  modalHiddenEvents,
+  scheduleWhenModalsReady,
+} from '../../utils/bootstrap-modal';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 let nextId = 1;
 
@@ -113,30 +123,45 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
 
   private modalInstance: BootstrapModalLike | null = null;
 
+  private readonly destroyRef = inject(DestroyRef);
+
   /** Controla visibilidade para consumers via signal. */
   readonly visivel = signal(false);
 
   ngAfterViewInit(): void {
-    this.modalInstance = createBootstrapModal(this.modalElement.nativeElement);
+    const element = this.modalElement.nativeElement;
+    this.modalInstance = createBootstrapModal(element);
+
+    // Sincroniza a visibilidade após fechamento por ESC ou backdrop.
+    modalHiddenEvents(element)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        // Marca o fechamento ANTES de qualquer listener de hidden: assim,
+        // se outro modal abrir no mesmo ciclo (ex.: suítes de teste que
+        // criam e destroem componentes em sequência), o serial já está
+        // pendente e o show() é adiado corretamente.
+        beginModalClosing();
+        this.visivel.set(false);
+      });
   }
 
-  /** Abre o modal de confirmação. */
+  /** Abre o modal de confirmação, respeitando a fila de fechamento. */
   open(): void {
-    this.visivel.set(true);
-    this.modalInstance?.show();
+    scheduleWhenModalsReady(() => {
+      this.visivel.set(true);
+      this.modalInstance?.show();
+    });
   }
 
   /** Fecha o modal de confirmação. */
   close(): void {
-    this.visivel.set(false);
     this.modalInstance?.hide();
   }
 
   ngOnDestroy(): void {
-    // Cleanup: remove resquícios do Bootstrap caso o modal esteja aberto.
-    document.body.classList.remove('modal-open');
-    document
-      .querySelectorAll<HTMLElement>('.modal-backdrop')
-      .forEach((backdrop) => backdrop.remove());
+    // Dispose da instância: remove backdrop e classes do body deste modal
+    // sem afetar outros modais que possam estar abertos.
+    this.modalInstance?.dispose();
+    dispatchModalDisposed(this.modalElement.nativeElement);
   }
 }

@@ -92,9 +92,10 @@ export class CadastrarProfessor implements OnInit {
 
     const formValue = this.form.getRawValue();
 
-    const classroomIds = formValue.classrooms
-      .map((id) => id as number)
-      .filter((id): id is number => id != null);
+    // Filtro por type guard: remove `null` sem cast, mantendo `number`.
+    const classroomIds = formValue.classrooms.filter(
+      (id): id is number => id !== null,
+    );
 
     const teacherDTO: TeacherDTO = {
       firstName: formValue.name,

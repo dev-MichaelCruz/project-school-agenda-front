@@ -133,7 +133,9 @@ describe('CadastrarProfessor', () => {
 
     component.register();
 
+    // O guard impede a requisição e o estado de envio nunca liga.
     httpMock.expectNone(() => true);
+    expect(component.salvando()).toBeFalse();
   });
 
   it('should reset form after successful registration', () => {

@@ -71,7 +71,9 @@
         }
       </div>
 
-      <button class="login-submit" type="submit">Entrar</button>
+      <button class="login-submit" type="submit" [disabled]="enviando()" [attr.aria-busy]="enviando() ? 'true' : null">
+        {{ enviando() ? 'Entrando…' : 'Entrar' }}
+      </button>
 
       @if (error()) {
         <p class="login-error" role="alert">{{ error() }}</p>

@@ -112,11 +112,12 @@ describe('DeletarProfessor', () => {
 
   it('should not delete when no professor is selected', () => {
     component.professorSelecionado = null;
-    
+
     component.confirmarDelete();
 
-    // No request should be made
+    // O guard impede a requisição e o estado de exclusão nunca liga.
     httpMock.expectNone(() => true);
+    expect(component.excluindo()).toBeFalse();
   });
 
   it('should close toast and focus heading', () => {
@@ -130,9 +131,15 @@ describe('DeletarProfessor', () => {
   it('should prevent duplicate loading requests', () => {
     component.estadoDados.set('loading');
 
+    const spy = spyOn(
+      (component as unknown as { professorService: { list(): unknown } }).professorService,
+      'list',
+    );
+
     component.carregarProfessores();
 
-    // No request should be made when already loading
+    // Com a carga já em andamento, o guard impede uma nova requisição.
+    expect(spy).not.toHaveBeenCalled();
     httpMock.expectNone(() => true);
   });
 
@@ -154,7 +161,13 @@ describe('DeletarProfessor', () => {
     // O stub do Bootstrap precisa existir antes do primeiro cycle, quando
     // ngAfterViewInit resolve o ViewChild e cria a instância do modal.
     (globalThis as any).bootstrap = {
-      Modal: class { show(): void { show(); } hide(): void { hide(); } },
+      Modal: class {
+        show(): void { show(); }
+        hide(): void { hide(); }
+        dispose(): void {}
+        on(): void {}
+        off(): void {}
+      },
     };
     try {
       // ngOnInit é disparado pelo primeiro fixture.detectChanges() (zoneless).

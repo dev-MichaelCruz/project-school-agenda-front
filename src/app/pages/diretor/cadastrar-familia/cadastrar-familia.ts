@@ -80,12 +80,15 @@ export class CadastrarFamilia implements OnInit {
   }
 
   private createChild() {
-    return this.fb.nonNullable.group({
-      name: ['', [Validators.required]],
-      gender: ['', [Validators.required]],
-      birthDate: ['', [Validators.required]],
+    // Grupo tipado explicitamente: `classroomId` é `number | null` sem cast.
+    // O tipo do grupo é derivado dos controles (padrão do FormBuilder),
+    // garantindo que `getRawValue()` já produza `number | null`.
+    return this.fb.group({
+      name: this.fb.nonNullable.control('', [Validators.required]),
+      gender: this.fb.nonNullable.control('', [Validators.required]),
+      birthDate: this.fb.nonNullable.control('', [Validators.required]),
       // A turma é selecionada pelo ID (não pelo nome), evitando fallbacks.
-      classroomId: [null as number | null, [Validators.required]],
+      classroomId: this.fb.control<number | null>(null, [Validators.required]),
     });
   }
 
@@ -109,8 +112,20 @@ export class CadastrarFamilia implements OnInit {
 
     this.salvando.set(true);
 
+    const formValue = this.form.getRawValue();
+
     this.familyService
-      .create(this.buildFamilyDTO(this.form.getRawValue()))
+      .create(
+        this.buildFamilyDTO({
+          ...formValue,
+          // O formulário válido garante que não há `null`; o filtro é
+          // verificação de tipos, não um cast.
+          children: formValue.children.filter(
+            (child): child is Omit<ChildFormValue, 'classroomId'> & { classroomId: number } =>
+              child.classroomId !== null,
+          ),
+        }),
+      )
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (response) => {
@@ -128,12 +143,17 @@ export class CadastrarFamilia implements OnInit {
       });
   }
 
+  /**
+   * Converte o valor do formulário no DTO enviado à API.
+   * `register()` só chama este método com o formulário válido, então
+   * `classroomId` é sempre um número — sem cast nem fallback.
+   */
   private buildFamilyDTO(formValue: {
     name: string;
     lastName: string;
     email: string;
     password: string;
-    children: ChildFormValue[];
+    children: (Omit<ChildFormValue, 'classroomId'> & { classroomId: number })[];
   }): FamilyDTO {
     return {
       firstName: formValue.name,
@@ -145,7 +165,7 @@ export class CadastrarFamilia implements OnInit {
         gender: child.gender === 'M' ? 'MALE' : 'FEMALE',
         birthDate: child.birthDate,
         // O ID já vem do select; sem busca por nome e sem fallback 0.
-        classroomId: child.classroomId as number,
+        classroomId: child.classroomId,
       })) satisfies ChildDTO[],
     };
   }
