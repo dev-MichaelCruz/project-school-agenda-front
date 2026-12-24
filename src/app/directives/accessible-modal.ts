@@ -1,4 +1,5 @@
 import { Directive, ElementRef, effect, input, inject, untracked } from '@angular/core';
+import { hasAuthorizedClose } from '../utils/bootstrap-modal';
 import { focusMainHeading, trapTabKey } from '../utils/focus-management';
 
 @Directive({
@@ -58,9 +59,17 @@ export class AccessibleModal {
    * `fecharBloqueado` ativo, cancela o evento e devolve o foco ao modal:
    * a operação pendente não pode ter seu modal descartado no meio do
    * caminho.
+   *
+   * Exceção: fechamento AUTORIZADO (marcado no elemento pelo
+   * `close()` programático após sucesso HTTP). O input `fecharBloqueado`
+   * ainda reflete o valor antigo quando o pai chama `excluindo.set(false)`
+   * e `close()` no mesmo tick — bloquear esse fechamento impediria o modal
+   * de fechar após a exclusão bem-sucedida. A marca é apenas CONSULTADA
+   * aqui (a consuming é feita pelo componente, no mesmo evento) e o
+   * bloqueio NÃO se aplica.
    */
   onHideRequested(event: Event): void {
-    if (this.fecharBloqueado()) {
+    if (this.fecharBloqueado() && !hasAuthorizedClose(this.element.nativeElement)) {
       event.preventDefault();
       event.stopPropagation();
       const control =

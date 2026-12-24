@@ -207,15 +207,11 @@ export class VisualizarAnotacoesComponent {
     ).subscribe({
       next: ({ alunoId }) => {
         // Resposta obsoleta (usuário voltou ou selecionou outro aluno):
-        // não avança etapa nem aplica estado.
+        // não aplica estado. A etapa já foi avançada na seleção.
         if (this.alunoSelecionado()?.id !== alunoId) return;
 
         // O signal do service já foi atualizado; aqui só o estado da tela.
         this.estadoAnotacoes.set('loaded');
-        if (this.etapa() !== 'lista') {
-          this.etapa.set('lista');
-          focusMainHeading();
-        }
       },
     });
 
@@ -262,10 +258,11 @@ export class VisualizarAnotacoesComponent {
           return;
         }
 
-        // Professor: avança para a etapa de aluno e foca o título.
+        // Professor: a etapa já avançou para 'aluno' na seleção (o
+        // feedback de carregamento foi exibido durante o voo); aqui só o
+        // estado final é aplicado. O foco do título já foi feito na
+        // seleção — não se repete para não roubar o foco da resposta.
         this.estadoAlunos.set('loaded');
-        this.etapa.set('aluno');
-        focusMainHeading();
       },
     });
 
@@ -307,6 +304,11 @@ export class VisualizarAnotacoesComponent {
     // Estado de loading já na entrada da seleção: o feedback é visível
     // imediatamente entre a seleção da turma e a resposta dos alunos.
     this.estadoAlunos.set('loading');
+    // Avança para a etapa de alunos AGORA: a tela exibe o feedback de
+    // carregamento durante o voo da requisição (antes, a etapa só avançava
+    // no sucesso — o usuário ficava sem feedback na turma até a resposta).
+    this.etapa.set('aluno');
+    focusMainHeading();
     // switchMap: uma nova seleção cancela a requisição obsoleta anterior.
     this.carregarAlunos$.next(turma.id);
   }
@@ -320,6 +322,12 @@ export class VisualizarAnotacoesComponent {
     this.selecionadaId.set(null);
     this.alunoSelecionado.set(aluno);
     this.estadoAnotacoes.set('loading');
+    // Avança para a etapa de lista AGORA: o feedback de carregamento das
+    // anotações é visível no DOM durante o voo da requisição (antes, a
+    // etapa só avançava no sucesso — o usuário ficava sem feedback na tela
+    // de alunos até a resposta). O subscribe finaliza o estado no sucesso.
+    this.etapa.set('lista');
+    focusMainHeading();
     // Seleção simula a navegação para a etapa 'lista' ao concluir.
     this.navegarParaLista = true;
     this.carregarAnotacoes$.next(aluno.id);

@@ -15,8 +15,10 @@ import { AccessibleModal } from '../../directives/accessible-modal';
 import {
   BootstrapModalLike,
   beginModalClosing,
+  consumeAuthorizedClose,
   createBootstrapModal,
   dispatchModalDisposed,
+  markAuthorizedClose,
   modalLifecycleEvents,
   scheduleWhenModalsReady,
 } from '../../utils/bootstrap-modal';
@@ -104,7 +106,8 @@ export class StatusModal implements AfterViewInit, OnDestroy {
 
     // Coordenação por fases do serial de fechamento:
     // - `hide.bs.modal` → inicia o fechamento (beginModalClosing marca o
-    //   serial como pendente ANTES da animação terminar);
+    //   serial como pendente ANTES da animação terminar), exceto quando o
+    //   fechamento é AUTORIZADO (marca no elemento): esse não entra na fila;
     // - `hidden.bs.modal` → sincroniza a visibilidade; a liberação da fila
     //   é feita pelo serial no mesmo evento hidden deste elemento.
     // Listeners por elemento: o ciclo de outro modal nunca interfere.
@@ -112,6 +115,11 @@ export class StatusModal implements AfterViewInit, OnDestroy {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((phase) => {
         if (phase === 'hide') {
+          // Fechamento autorizado (close() programático) não segura a fila:
+          // nenhuma abertura posterior precisa esperar sua animação.
+          if (consumeAuthorizedClose(element)) {
+            return;
+          }
           beginModalClosing(element);
           return;
         }
@@ -148,6 +156,10 @@ export class StatusModal implements AfterViewInit, OnDestroy {
    * Fecha o modal programaticamente. Se houver abertura agendada (open()
    * chamado antes de show() disparar), cancela o agendamento em vez de
    * chamar hide() em um modal que nunca abriu.
+   *
+   * O fechamento programático é marcado como AUTORIZADO no elemento: o
+   * `hide.bs.modal` resultante não entra na fila de fechamento (nenhuma
+   * abertura posterior é retida pela animação deste modal).
    */
   close(): void {
     if (this.cancelScheduledOpen) {
@@ -156,6 +168,7 @@ export class StatusModal implements AfterViewInit, OnDestroy {
       return;
     }
 
+    markAuthorizedClose(this.modalElement.nativeElement);
     this.modalInstance?.hide();
   }
 

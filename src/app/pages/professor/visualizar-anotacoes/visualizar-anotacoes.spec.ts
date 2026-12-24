@@ -466,4 +466,155 @@ describe('VisualizarAnotacoesComponent', () => {
       expect(component.selecionadaId()).toBe(1);
     });
   });
+
+  describe('feedback visual de carregamento — conteúdo do DOM renderizado', () => {
+    beforeEach(() => {
+      saveSession({ token: 'fake-token', role: roleEnum.TEACHER });
+      authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+      fixture.detectChanges();
+      httpMock.expectOne(`${api_service}/classrooms/my/teacher`).flush({
+        classrooms: [{ id: 1, name: 'Turma A' }],
+      });
+      fixture.detectChanges();
+    });
+
+    /** Busca o elemento de feedback renderizado no DOM. */
+    function feedbackEl(): HTMLElement | null {
+      return (fixture.nativeElement as HTMLElement).querySelector('.data-feedback');
+    }
+
+    it('loading de alunos visível no DOM imediatamente após selecionar a turma', () => {
+      // Seleciona a turma: estadoAlunos vira 'loading' ANTES da resposta.
+      component.selecionarTurma({ id: 1, name: 'Turma A' });
+      fixture.detectChanges();
+
+      // O DOM renderizado mostra o feedback de carregamento (não só o
+      // signal): spinner + mensagem "Carregando dados..." no estágio aluno.
+      const fb = feedbackEl();
+      expect(fb).toBeTruthy();
+      expect(fb!.querySelector('.spinner-border')).toBeTruthy();
+      expect(fb!.textContent).toContain('Carregando dados...');
+      // O seletor de alunos ainda NÃO está renderizado.
+      expect((fixture.nativeElement as HTMLElement).querySelector('app-selecionar-aluno')).toBeNull();
+
+      // Sucesso: a lista de alunos é renderizada e o feedback some.
+      httpMock.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [{ id: 5, name: 'Aluno A' }],
+      });
+      fixture.detectChanges();
+      expect(component.estadoAlunos()).toBe('loaded');
+      expect(feedbackEl()).toBeNull();
+      expect((fixture.nativeElement as HTMLElement).querySelector('app-selecionar-aluno')).toBeTruthy();
+    });
+
+    it('loading de anotações visível no DOM imediatamente após selecionar o aluno', () => {
+      // Carrega alunos da turma e chega na etapa aluno.
+      component.selecionarTurma({ id: 1, name: 'Turma A' });
+      httpMock.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [{ id: 5, name: 'Aluno A' }],
+      });
+      fixture.detectChanges();
+      expect(component.etapa()).toBe('aluno');
+      expect(feedbackEl()).toBeNull();
+
+      // Seleciona o aluno: estadoAnotacoes vira 'loading' antes da resposta.
+      component.selecionarAluno({ id: 5, name: 'Aluno A' });
+      fixture.detectChanges();
+
+      // A etapa JÁ avançou para 'lista' (feedback visível durante o voo);
+      // estadoAnotacoes 'loading' mantém o spinner renderizado.
+      expect(component.estadoAnotacoes()).toBe('loading');
+      const fb = feedbackEl();
+      expect(fb).toBeTruthy();
+      expect(fb!.querySelector('.spinner-border')).toBeTruthy();
+      expect(fb!.textContent).toContain('Carregando dados...');
+
+      // Sucesso: estado vira 'loaded' e o feedback some do DOM.
+      httpMock.expectOne(`${api_service}/notes/student/5`).flush([]);
+      fixture.detectChanges();
+      expect(component.estadoAnotacoes()).toBe('loaded');
+      expect(feedbackEl()).toBeNull();
+    });
+
+    it('DOM exibe a lista de alunos após o sucesso do carregamento', () => {
+      component.selecionarTurma({ id: 1, name: 'Turma A' });
+      httpMock.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [{ id: 5, name: 'Aluno A' }],
+      });
+      fixture.detectChanges();
+
+      expect(component.etapa()).toBe('aluno');
+      // Sem feedback pendente e com o seletor de alunos renderizado.
+      expect(feedbackEl()).toBeNull();
+      expect((fixture.nativeElement as HTMLElement).querySelector('app-selecionar-aluno')).toBeTruthy();
+    });
+
+    it('DOM exibe estado de erro após falha no carregamento de alunos', () => {
+      component.selecionarTurma({ id: 1, name: 'Turma A' });
+      httpMock
+        .expectOne(`${api_service}/classrooms/1/students`)
+        .flush('Erro', { status: 500, statusText: 'Server Error' });
+      fixture.detectChanges();
+
+      const fb = feedbackEl();
+      expect(fb).toBeTruthy();
+      expect(fb!.querySelector('.spinner-border')).toBeNull(); // sem spinner
+      expect(fb!.textContent).toContain('Não foi possível carregar os dados.');
+      expect(fb!.querySelector('button')).toBeTruthy(); // botão retry
+    });
+
+    it('DOM exibe estado de timeout após o prazo no carregamento de alunos', () => {
+      // O clock fake precisa estar instalado ANTES de selecionar a turma:
+      // o operador `timeout(DATA_LOAD_TIMEOUT_MS)` agenda no scheduler no
+      // momento da assinatura. O clock padrão avança em tempo real, então
+      // a janela do timeout expiraria de forma não determinística.
+      jasmine.clock().install();
+      try {
+        component.selecionarTurma({ id: 1, name: 'Turma A' });
+        const req = httpMock.expectOne(`${api_service}/classrooms/1/students`);
+        fixture.detectChanges();
+
+        // O estado intermediário é loading (feedback já renderizado).
+        const fbLoading = feedbackEl();
+        expect(fbLoading).toBeTruthy();
+        expect(fbLoading!.textContent).toContain('Carregando dados...');
+
+        // Prazo esgota: o estado vira 'timeout' e o feedback de timeout é
+        // renderizado no DOM (mensagem + botão retry).
+        jasmine.clock().tick(DATA_LOAD_TIMEOUT_MS + 1);
+        fixture.detectChanges();
+
+        expect(component.estadoAlunos()).toBe('timeout');
+        const fb = feedbackEl();
+        expect(fb).toBeTruthy();
+        expect(fb!.textContent).toContain('O tempo de espera se esgotou.');
+        expect(fb!.querySelector('button')).toBeTruthy(); // botão retry
+
+        // O timeout do RxJS cancelou a requisição original (takeUntil dentro
+        // do switchMap): o HttpClientTestingModule a removeu da fila, então
+        // não há mais requisições pendentes para o verify() final.
+        expect(req.cancelled).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('DOM exibe mensagem de lista vazia quando o aluno não tem anotações', () => {
+      component.selecionarTurma({ id: 1, name: 'Turma A' });
+      httpMock.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [{ id: 5, name: 'Aluno A' }],
+      });
+      fixture.detectChanges();
+
+      component.selecionarAluno({ id: 5, name: 'Aluno A' });
+      httpMock.expectOne(`${api_service}/notes/student/5`).flush([]);
+      fixture.detectChanges();
+
+      expect(component.etapa()).toBe('lista');
+      expect(feedbackEl()).toBeNull();
+      // Conteúdo REAL do DOM: mensagem de lista vazia renderizada.
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.textContent).toContain('Nenhuma anotação encontrada.');
+    });
+  });
 });

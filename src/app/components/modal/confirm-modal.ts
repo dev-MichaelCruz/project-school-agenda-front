@@ -17,8 +17,10 @@ import { AccessibleModal } from '../../directives/accessible-modal';
 import {
   BootstrapModalLike,
   beginModalClosing,
+  consumeAuthorizedClose,
   createBootstrapModal,
   dispatchModalDisposed,
+  markAuthorizedClose,
   modalLifecycleEvents,
   scheduleWhenModalsReady,
 } from '../../utils/bootstrap-modal';
@@ -144,7 +146,9 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
 
     // Coordenação por fases do serial de fechamento:
     // - `hide.bs.modal` → inicia o fechamento (beginModalClosing marca o
-    //   serial como pendente ANTES da animação terminar);
+    //   serial como pendente ANTES da animação terminar), exceto quando o
+    //   fechamento é AUTORIZADO (marca no elemento): esse conclui de
+    //   imediato e não segura a fila para modal sucessor;
     // - `hidden.bs.modal` → sincroniza a visibilidade; a liberação da fila
     //   é feita pelo serial no mesmo evento hidden deste elemento.
     // Listeners por elemento: o ciclo de outro modal nunca interfere.
@@ -152,6 +156,12 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((phase) => {
         if (phase === 'hide') {
+          // Fechamento autorizado (close() programático após sucesso) não
+          // entra na fila de fechamento: a abertura do modal de sucesso não
+          // precisa esperar a animação da confirmação.
+          if (consumeAuthorizedClose(element)) {
+            return;
+          }
           beginModalClosing(element);
           return;
         }
@@ -190,14 +200,17 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
    * chamado antes de show() disparar), cancela o agendamento em vez de
    * chamar hide() em um modal que nunca abriu.
    *
-   * O bloqueio de fechamento é EXCLUSIVO do caminho do usuário (ESC,
-   * backdrop, botão X e "Cancelar") — implementado pela diretiva
-   * `appAccessibleModal` via `fecharBloqueado`, que cancela o
-   * `hide.bs.modal` no capture phase. `close()` é o fechamento
-   * programático autorizado após sucesso: ele NÃO pode ser bloqueado pelo
-   * input `pending`, pois o pai chama `excluindo.set(false)` e `close()`
-   * no mesmo tick síncrono — o novo valor do input ainda não propagou, e
-   * bloquear aqui impediria o fechamento (bug de produção).
+   * Este é o fechamento PROGRAMÁTICO AUTORIZADO (chamado pelo pai após
+   * sucesso da operação). Ele é marcado no elemento antes de `hide()`:
+   * - a diretiva `appAccessibleModal` consulta a marca e NÃO cancela o
+   *   `hide.bs.modal`, mesmo com `pending=true` ainda propagado (o input
+   *   não atualizou neste tick);
+   * - o `hide.bs.modal` do componente consome a marca e NÃO abre a fila de
+   *   fechamento — a abertura do modal de sucesso não é retida.
+   *
+   * O bloqueio de fechamento do usuário (ESC, backdrop, X, Cancelar)
+   * permanece exclusivo da diretiva via `fecharBloqueado`: esses caminhos
+   * não marcam o elemento e continuam bloqueados durante operação pendente.
    */
   close(): void {
     if (this.cancelScheduledOpen) {
@@ -206,6 +219,7 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
       return;
     }
 
+    markAuthorizedClose(this.modalElement.nativeElement);
     this.modalInstance?.hide();
   }
 

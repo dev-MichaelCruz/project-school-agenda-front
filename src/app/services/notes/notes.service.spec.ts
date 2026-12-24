@@ -182,4 +182,194 @@ describe('NotesService', () => {
       expect(service.notes()).toEqual([]);
     });
   });
+
+  describe('concorrência GET × PATCH (escrita confirmada tem prioridade)', () => {
+    /**
+     * Garante isolamento entre casos: o Map `confirmedWrites` é singleton de
+     * módulo e sobrevive entre testes. Uma entrada confirmada de um caso
+     * anterior (ex.: PATCH sem syncStatus ou sem GET posterior) vazaria para
+     * os próximos e distorceria as asserções. `clearCache()` zera o Map e o
+     * cache — chamado antes de cada caso para começar do estado real.
+     */
+    beforeEach(() => {
+      service.clearCache();
+    });
+
+    /** DTO OPEN com a forma completa usada nos testes deste describe. */
+    function notaOpen(id: number, studentId = 1): NoteDTO {
+      return {
+        id,
+        studentId,
+        studentName: 'Aluno',
+        authorId: 2,
+        authorName: 'Prof',
+        authorRole: 'TEACHER',
+        title: 'Anotação',
+        content: 'Conteúdo',
+        type: 'BEHAVIOR',
+        status: 'OPEN',
+        visibleToResponsible: true,
+        createdAt: '2026-01-01T12:00:00Z',
+        updatedAt: '2026-01-01T12:00:00Z',
+        images: [],
+      };
+    }
+
+    it('GET obsoleta não desfaz PATCH confirmado: lida E raw.status RESOLVED', () => {
+      // 1. Abre a nota OPEN (GET inicial responde com OPEN).
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10)]);
+      expect(service.notes()[0].lida).toBeFalse();
+      expect(service.notes()[0].raw.status).toBe('OPEN');
+
+      // 2. Usuário resolve a nota → PATCH pendente.
+      service.setStatus(notaOpen(10), 'RESOLVED').subscribe();
+      const patch = httpMock.expectOne(`${api_service}/notes/10`);
+      expect(patch.request.method).toBe('PATCH');
+
+      // 3. Usuário fecha o detalhe e dispara um refresh manual (nova GET)
+      //    ANTES do PATCH responder.
+      service.list(1).subscribe();
+      const staleGet = httpMock.expectOne(`${api_service}/notes/student/1`);
+
+      // 4. PATCH chega com sucesso (registrado como escrita confirmada).
+      patch.flush(null);
+
+      // 5. A GET obsoleta responde com o DTO antigo (status OPEN) — ela NÃO
+      //    pode desfazer a escrita confirmada no cache.
+      staleGet.flush([notaOpen(10)]);
+
+      // Verificação final: o cache mantém RESOLVED tanto no model (`lida`)
+      // quanto no DTO cru (`raw.status`).
+      expect(service.notes().length).toBe(1);
+      expect(service.notes()[0].lida).toBeTrue();
+      expect(service.notes()[0].raw.status).toBe('RESOLVED');
+    });
+
+    it('PATCH respondendo DEPOIS da GET obsoleta: escrita confirmada vence', () => {
+      // GET inicial com a nota OPEN.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10)]);
+
+      // GET manual em voo (responde antes do PATCH) + PATCH pendente.
+      service.list(1).subscribe();
+      const staleGet = httpMock.expectOne(`${api_service}/notes/student/1`);
+      service.setStatus(notaOpen(10), 'RESOLVED').subscribe();
+      const patch = httpMock.expectOne(`${api_service}/notes/10`);
+
+      // Ordem invertida: GET obsoleta responde PRIMEIRO (DTO OPEN). Como o
+      // PATCH ainda não confirmou, nada registra a escrita: o cache fica
+      // OPEN. Depois o PATCH confirma (RESOLVED) e o consumidor sincroniza
+      // o cache via syncStatus.
+      staleGet.flush([notaOpen(10)]);
+      expect(service.notes()[0].lida).toBeFalse(); // ainda OPEN no cache
+
+      patch.flush(null);
+      service.syncStatus(10, 'RESOLVED');
+
+      expect(service.notes()[0].lida).toBeTrue();
+      expect(service.notes()[0].raw.status).toBe('RESOLVED');
+    });
+
+    it('falha do PATCH não registra escrita confirmada: cache permanece OPEN', () => {
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10)]);
+
+      // GET obsoleta em voo + PATCH que FALHA (sem callback de sucesso).
+      service.list(1).subscribe();
+      const staleGet = httpMock.expectOne(`${api_service}/notes/student/1`);
+      service
+        .setStatus(notaOpen(10), 'RESOLVED')
+        .subscribe({ error: () => undefined });
+      const patch = httpMock.expectOne(`${api_service}/notes/10`);
+      patch.flush(null, { status: 500, statusText: 'Server Error' });
+
+      // Sem escrita confirmada registrada, a GET obsoleta aplica o DTO OPEN
+      // sem contestação — o cache continua refletindo OPEN.
+      staleGet.flush([notaOpen(10)]);
+      expect(service.notes()[0].lida).toBeFalse();
+      expect(service.notes()[0].raw.status).toBe('OPEN');
+    });
+
+    it('GET confirmada (DTO já RESOLVED) remove a entrada confirmada do Map', () => {
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10)]);
+
+      // PATCH confirmado registrado.
+      service.setStatus(notaOpen(10), 'RESOLVED').subscribe();
+      httpMock.expectOne(`${api_service}/notes/10`).flush(null);
+
+      // GET responde com o DTO JÁ RESOLVED (o servidor confirmou a escrita):
+      // applyConfirmedWrite detecta a igualdade e remove a entrada.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([
+        { ...notaOpen(10), status: 'RESOLVED' },
+      ]);
+
+      // O cache permanece RESOLVED (via DTO, não via Map).
+      expect(service.notes()[0].lida).toBeTrue();
+      expect(service.notes()[0].raw.status).toBe('RESOLVED');
+    });
+
+    it('clearCache zera as escritas confirmadas pendentes', () => {
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10)]);
+
+      // PATCH confirmado registrado (escrita pendente no Map).
+      service.setStatus(notaOpen(10), 'RESOLVED').subscribe();
+      httpMock.expectOne(`${api_service}/notes/10`).flush(null);
+
+      // Logout: invalida cache e escritas confirmadas.
+      service.clearCache();
+      expect(service.notes()).toEqual([]);
+
+      // Nova carga do MESMO aluno: sem entrada confirmada, o DTO OPEN é
+      // aplicado sem contestação (estado real do servidor após o logout).
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10)]);
+      expect(service.notes()[0].lida).toBeFalse();
+      expect(service.notes()[0].raw.status).toBe('OPEN');
+    });
+
+    it('isolamento entre alunos: GET do aluno 2 não aplica escrita do aluno 1', () => {
+      // Aluno 1 com nota 10, escrita confirmada registrada.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+      service.setStatus(notaOpen(10, 1), 'RESOLVED').subscribe();
+      httpMock.expectOne(`${api_service}/notes/10`).flush(null);
+
+      // GET do aluno 2 (nota 20 pertence ao aluno 2): a entrada confirmada
+      // do aluno 1 NÃO pode ser aplicada a uma nota de outro aluno.
+      service.list(2).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/2`).flush([notaOpen(20, 2)]);
+
+      expect(service.notes().length).toBe(1);
+      expect(service.notes()[0].id).toBe(20);
+      expect(service.notes()[0].lida).toBeFalse(); // OPEN, sem contestação indevida
+      expect(service.notes()[0].raw.status).toBe('OPEN');
+    });
+
+    it('troca de aluno preserva a escrita confirmada até o aluno dono responder', () => {
+      // Aluno 1 com nota 10 + escrita confirmada pendente.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+      service.setStatus(notaOpen(10, 1), 'RESOLVED').subscribe();
+      httpMock.expectOne(`${api_service}/notes/10`).flush(null);
+
+      // GET do aluno 2 responde (nota 20): a escrita do aluno 1 permanece
+      // registrada (não é removida por resposta de outro aluno).
+      service.list(2).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/2`).flush([notaOpen(20, 2)]);
+
+      // GET do aluno 1 novamente (com DTO OPEN): a escrita confirmada do
+      // aluno 1 volta a ser aplicada — RESOLVED vence o DTO obsoleto.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+
+      expect(service.notes().length).toBe(1);
+      expect(service.notes()[0].id).toBe(10);
+      expect(service.notes()[0].lida).toBeTrue();
+      expect(service.notes()[0].raw.status).toBe('RESOLVED');
+    });
+  });
 });

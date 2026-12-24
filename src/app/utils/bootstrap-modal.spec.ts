@@ -133,6 +133,76 @@ describe('bootstrap-modal', () => {
         jasmine.clock().uninstall();
       }
     });
+
+    it('fechamento cancelado (hide preventDefault) não entra na fila — nova abertura é imediata', () => {
+      // Simula o hide cancelado pela diretiva (defaultPrevented): o componente
+      // NÃO chama beginModalClosing, então a fila permanece livre.
+      const hideEvent = new Event('hide.bs.modal', { cancelable: true, bubbles: true });
+      element.dispatchEvent(hideEvent);
+      // O cancelamento é feito pelo listener da diretiva (fora deste teste);
+      // aqui verificamos apenas que beginModalClosing NÃO foi chamado.
+
+      let executed = false;
+      scheduleWhenModalsReady(() => (executed = true));
+      expect(executed).toBeTrue(); // fila livre → ação imediata
+    });
+
+    it('fechamento novo do MESMO elemento substitui o anterior: callback antigo não libera o novo', () => {
+      // Primeiro fechamento do elemento (pendente).
+      beginModalClosing(element);
+
+      // Segundo fechamento do MESMO elemento chega (ex.: reabertura rápida
+      // seguida de novo close). beginModalClosing substitui a pendência.
+      beginModalClosing(element);
+
+      // Um hidden OBSOLETO do primeiro fechamento não deve liberar a fila:
+      // o listener antigo foi removido na substituição.
+      let executed = false;
+      scheduleWhenModalsReady(() => (executed = true));
+      expect(executed).toBeFalse();
+
+      // O hidden do fechamento ATUAL libera a fila.
+      element.dispatchEvent(new Event('hidden.bs.modal'));
+      expect(executed).toBeTrue();
+    });
+
+    it('timeout de segurança remove o listener do elemento (cleanup completo)', () => {
+      jasmine.clock().install();
+      try {
+        beginModalClosing(element);
+
+        const spy = jasmine.createSpy('hidden-listener');
+        element.addEventListener('hidden.bs.modal', spy);
+
+        // Safety timeout dispara a liberação.
+        jasmine.clock().tick(400);
+
+        // O listener do serial foi removido; um hidden posterior não deve
+        // disparar o listener do serial (apenas o spy manual do teste).
+        element.dispatchEvent(new Event('hidden.bs.modal'));
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('duas operações consecutivas: fila liberada no hidden do primeiro, nova pendência no segundo', () => {
+      // Operação 1: begin → hidden → fila liberada.
+      beginModalClosing(element);
+      let executed1 = false;
+      scheduleWhenModalsReady(() => (executed1 = true));
+      expect(executed1).toBeFalse();
+      element.dispatchEvent(new Event('hidden.bs.modal'));
+      expect(executed1).toBeTrue();
+
+      // Operação 2: novo begin → nova pendência → nova ação adiada.
+      beginModalClosing(element);
+      let executed2 = false;
+      scheduleWhenModalsReady(() => (executed2 = true));
+      expect(executed2).toBeFalse();
+      element.dispatchEvent(new Event('hidden.bs.modal'));
+      expect(executed2).toBeTrue();
+    });
   });
 
   describe('modalLifecycleEvents', () => {

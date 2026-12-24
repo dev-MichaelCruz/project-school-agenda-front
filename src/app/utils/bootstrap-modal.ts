@@ -33,6 +33,50 @@ export function createBootstrapModal(element: HTMLElement | null): BootstrapModa
 }
 
 /**
+ * Marca de fechamento autorizado (programático) do modal.
+ *
+ * O `ConfirmModal.close()` é o fechamento AUTORIZADO após uma operação
+ * bem-sucedida e não pode ser bloqueado pela diretiva `appAccessibleModal`
+ * (cujo input `fecharBloqueado` ainda reflete o valor antigo — `pending=true`
+ * — porque o signal do pai ainda não propagou neste tick). A marca é colocada
+ * no próprio elemento antes de `hide()` e consumida no `hide.bs.modal`:
+ * - a diretiva a consulta e NÃO cancela o evento (bloqueio não se aplica);
+ * - a serial de fechamento a consome e NÃO abre a fila — um fechamento
+ *   autorizado conclui de imediato e nunca segura a abertura de um modal
+ *   sucessor.
+ *
+ * O fechamento solicitado pelo usuário (ESC, backdrop, X, Cancelar) NÃO
+ * coloca a marca: permanece bloqueável pela diretiva durante operações
+ * pendentes (evento cancelado não inicia a serial).
+ */
+const AUTORIZADO_ATTR = 'data-modal-close-autorizado';
+
+/** Marca o elemento como alvo de um fechamento autorizado. */
+export function markAuthorizedClose(element: HTMLElement): void {
+  element.setAttribute(AUTORIZADO_ATTR, '');
+}
+
+/**
+ * Verifica se o elemento está marcado para fechamento autorizado (sem
+ * consumir a marca — a remoção é responsabilidade de quem orquestra o
+ * fechamento, no mesmo evento `hide.bs.modal`).
+ */
+export function hasAuthorizedClose(element: HTMLElement): boolean {
+  return element.hasAttribute(AUTORIZADO_ATTR);
+}
+
+/**
+ * Verifica e CONSOME a marca de fechamento autorizado do elemento.
+ * Consumir (remover) garante que a marca pertence a apenas UM evento hide —
+ * um fechamento autorizado não "contamina" esconde posteriores.
+ */
+export function consumeAuthorizedClose(element: HTMLElement): boolean {
+  if (!element.hasAttribute(AUTORIZADO_ATTR)) return false;
+  element.removeAttribute(AUTORIZADO_ATTR);
+  return true;
+}
+
+/**
  * Serial de fechamento global (compartilhado por todos os modais).
  *
  * Coordenação por fases:
@@ -44,16 +88,21 @@ export function createBootstrapModal(element: HTMLElement | null): BootstrapModa
  *   perdidos (ex.: modal destruído no meio da animação), nunca a garantia
  *   principal de fim de animação.
  *
- * A liberação da fila escuta o `hidden.bs.modal` no DOCUMENTO: o Bootstrap
- * despacha o evento no elemento (que é filho do body), então o evento sobe
- * por propagação até o document. O handler compara `event.target` com o
- * elemento em fechamento — um evento de outro modal nunca libera a fila.
+ * Registro e remoção usam a MESMA instância: o listener é registrado no
+ * elemento e também removido do elemento (inclusive no caminho do timeout
+ * de segurança e na substituição por um fechamento mais novo do mesmo
+ * elemento) — nunca em uma instância diferente.
  *
  * Modelado como objeto único (e não Promise reatribuída) para que o estado
  * seja consistente mesmo com testes que criam/destroem componentes no mesmo
  * ciclo de eventos.
  */
-const closingSerial = { pending: false, element: null as HTMLElement | null };
+const closingSerial: {
+  pending: boolean;
+  element: HTMLElement | null;
+  onHidden: () => void;
+  safety: ReturnType<typeof setTimeout> | undefined;
+} = { pending: false, element: null, onHidden: () => undefined, safety: undefined };
 
 /**
  * Informa ao serial que o modal `element` entrou em fase de fechamento
@@ -61,31 +110,69 @@ const closingSerial = { pending: false, element: null as HTMLElement | null };
  * deste mesmo elemento ou até o timeout de segurança.
  */
 export function beginModalClosing(element: HTMLElement): void {
+  // Fechamento novo substitui eventual pendência anterior do MESMO elemento:
+  // remove listener/timeout antigos para que callbacks obsoletos de um
+  // fechamento anterior nunca liberem a fila do fechamento mais recente.
+  releaseListener(element);
+
   closingSerial.pending = true;
   closingSerial.element = element;
-
-  let released = false;
-
-  const release = (): void => {
-    if (released) return;
-    released = true;
-    closingSerial.pending = false;
-    closingSerial.element = null;
-    document.removeEventListener('hidden.bs.modal', onHidden);
-    clearTimeout(safety);
-  };
 
   // Liberação correta: hidden do MESMO modal que iniciou o fechamento.
   // O evento é despachado no elemento (bubbles:false por padrão), então um
   // evento de OUTRO elemento nunca alcança este listener — isolamento por
   // elemento sem listeners globais.
-  const onHidden = (): void => release();
+  closingSerial.onHidden = (): void => releaseClosing(element);
+
+  // Registro e remoção na MESMA instância (o elemento).
+  element.addEventListener('hidden.bs.modal', closingSerial.onHidden, { once: true });
 
   // Rede de segurança: se o hidden deste modal nunca chegar (elemento
-  // removido do DOM, animação cancelada), libera após 350ms.
-  const safety = setTimeout(release, 350);
+  // removido do DOM, animação cancelada), libera após 350ms. O cleanup
+  // remove o listener do elemento pelo MESMO caminho.
+  closingSerial.safety = setTimeout(() => releaseClosing(element), 350);
+}
 
-  element.addEventListener('hidden.bs.modal', onHidden, { once: true });
+/**
+ * Libera o serial de fechamento do elemento `element` — só se ele ainda for
+ * o elemento em fechamento (callbacks de fechamentos antigos não liberam
+ * fechamentos mais recentes). Idempotente: hidden + timeout repetidos não
+ * têm efeito colateral, e o listener é sempre removido da mesma instância
+ * em que foi registrado.
+ */
+function releaseClosing(element: HTMLElement): void {
+  if (!closingSerial.pending || closingSerial.element !== element) return;
+
+  releaseListener(element);
+  clearTimeout(closingSerial.safety);
+  closingSerial.safety = undefined;
+  closingSerial.pending = false;
+  closingSerial.element = null;
+  closingSerial.onHidden = () => undefined;
+}
+
+/** Remove o listener do elemento usando a mesma instância do registro. */
+function releaseListener(element: HTMLElement): void {
+  element.removeEventListener('hidden.bs.modal', closingSerial.onHidden);
+}
+
+/**
+ * Encerra imediatamente o fechamento em andamento (se houver), removendo o
+ * listener do elemento pendente e o timeout de segurança. Uso exclusivo em
+ * testes: o serial é um singleton de módulo que sobrevive entre casos de
+ * teste — sem este reset, um teste que inicie um fechamento sem despachar
+ * o `hidden` deixaria a fila pendente para sempre e os testes seguintes
+ * veriam suas aberturas adiadas por ela.
+ */
+export function resetClosingSerial(): void {
+  if (closingSerial.pending && closingSerial.element) {
+    releaseListener(closingSerial.element);
+  }
+  clearTimeout(closingSerial.safety);
+  closingSerial.pending = false;
+  closingSerial.element = null;
+  closingSerial.onHidden = () => undefined;
+  closingSerial.safety = undefined;
 }
 
 /**
@@ -171,9 +258,20 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
  * de outros modais abertos (backdrop, classe modal-open) — inclusive em
  * testes que criam e destroem componentes no mesmo ciclo.
  */
-export function modalLifecycleEvents(element: HTMLElement): Observable<'hide' | 'hidden'> {
+export function modalLifecycleEvents(
+  element: HTMLElement,
+): Observable<'hide' | 'hidden'> {
   return new Observable<'hide' | 'hidden'>((subscriber) => {
-    const hide = (): void => subscriber.next('hide');
+    const hide = (event: Event): void => {
+      // Um hide CANCELADO (defaultPrevented=true) nunca completa: o
+      // Bootstrap aborta o fechamento e o `hidden.bs.modal` nunca chega.
+      // Não notifica o 'hide' nesse caso — o componente não deve iniciar a
+      // fila de fechamento para um fechamento que foi abortado, pois a
+      // fila ficaria pendente até o timeout de segurança (o modal nunca
+      // libera e aberturas subsequentes são retidas sem motivo).
+      if (event.defaultPrevented) return;
+      subscriber.next('hide');
+    };
     const hidden = (): void => subscriber.next('hidden');
     const destroyed = (): void => subscriber.complete();
 
