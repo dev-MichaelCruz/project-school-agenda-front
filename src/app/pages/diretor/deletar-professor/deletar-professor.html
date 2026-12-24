@@ -42,33 +42,15 @@
     }
   </section>
 </div>
-<!-- MODAL -->
+<app-confirm-modal
+  #confirmModal
+  [erro]="erroExclusao()"
+  [pending]="excluindo()"
+  (confirmed)="confirmarDelete()"
+>
+  Deseja deletar o professor
 
-<div appAccessibleModal #modalDeleteProfessor class="modal fade" id="modalDeleteProfessor" tabindex="-1" aria-hidden="true" aria-labelledby="delete-teacher-title" aria-describedby="delete-teacher-description">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 class="modal-title fs-5" id="delete-teacher-title">Confirmar exclusão</h2>
-
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar confirmação"></button>
-      </div>
-
-      <div class="modal-body" id="delete-teacher-description">
-        Deseja deletar o professor
-
-        <strong>
-          {{ professorSelecionado?.name }} </strong
-        >?
-        @if (erroExclusao()) {
-          <p class="alert alert-danger mt-3 mb-0" role="alert" aria-atomic="true">{{ erroExclusao() }}</p>
-        }
-      </div>
-
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-
-        <button type="button" class="btn btn-danger" (click)="confirmarDelete()">Excluir</button>
-      </div>
-    </div>
-  </div>
-</div>
+  <strong>
+    {{ professorSelecionado?.name }} </strong
+  >?
+</app-confirm-modal>

@@ -39,6 +39,9 @@ export class FormAdicionarAnotacaoComponent {
 
   mostrarPrivado = input(true);
 
+  /** Bloqueia envios duplicados enquanto o salvamento está pendente. */
+  enviando = input(false);
+
   salvar = output<AnotacaoFormData>();
 
   voltar = output<void>();
@@ -72,7 +75,7 @@ export class FormAdicionarAnotacaoComponent {
   }
 
   enviar(): void {
-    if (this.form.invalid) {
+    if (this.form.invalid || this.enviando()) {
       this.form.markAllAsTouched();
       return;
     }

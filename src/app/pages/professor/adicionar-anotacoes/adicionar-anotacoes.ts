@@ -10,6 +10,7 @@ import {
 import { CommonModule } from '@angular/common';
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Subject, switchMap } from 'rxjs';
 
 import { SelecionarTurmaComponent } from './selecionar-turma/selecionar-turma.component';
 import { SelecionarAlunoComponent } from './selecionar-aluno/selecionar-aluno.component';
@@ -27,7 +28,7 @@ import { ClassroomsService } from '../../../services/classrooms/classrooms.servi
 
 import { Classroom } from '../../../models/classrooms.dto';
 import { SelectableAluno } from '../../../models/selectable';
-import { AccessibleModal } from '../../../directives/accessible-modal';
+import { StatusModal } from '../../../components/modal/status-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
 
 @Component({
@@ -38,7 +39,7 @@ import { focusMainHeading } from '../../../utils/focus-management';
     SelecionarTurmaComponent,
     SelecionarAlunoComponent,
     FormAdicionarAnotacaoComponent,
-    AccessibleModal,
+    StatusModal,
   ],
   templateUrl: './adicionar-anotacoes.html',
 })
@@ -63,16 +64,39 @@ export class AdicionarAnotacoes {
   /** Alunos vem do StudentsService quando responsável, ou do fluxo de seleção quando professor. */
   alunos = this.studentsService.students;
 
-  modalMensagem = signal('');
+  /** Bloqueia envios duplicados enquanto a requisição está pendente. */
+  readonly salvando = signal(false);
 
-  modalAberto = signal(false);
-
-  /** Controla o aviso modal: a presença da classe `show` exibe e bloqueia o fundo. */
-  modalClass = signal('modal fade');
+  @ViewChild('statusModal', { static: true })
+  readonly statusModal?: StatusModal;
 
   @ViewChild(FormAdicionarAnotacaoComponent) private formulario?: FormAdicionarAnotacaoComponent;
 
+  /**
+   * Dispara o carregamento de alunos: seleção de turma (professor) ou
+   * atualização manual (responsável). O switchMap garante que apenas a
+   * última requisição fique ativa — respostas obsoletas são descartadas.
+   */
+  private readonly carregarAlunos$ = new Subject<number | 'meus'>();
+
   constructor() {
+    this.carregarAlunos$.pipe(
+      switchMap((origem) =>
+        origem === 'meus'
+          ? this.studentsService.myStudents()
+          : this.studentsService.getByClassroom(origem),
+      ),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({ error: () => this.abrirModal('Erro', 'Erro ao carregar alunos.') });
+
+    // switchMap: recarregamentos rápidos cancelam a requisição anterior.
+    this.atualizacaoTurmas$.pipe(
+      switchMap(() => this.classroomsService.myClassrooms()),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      error: () => this.abrirModal('Erro', 'Não foi possível atualizar as turmas.'),
+    });
+
     effect(() => {
       const role = this.role();
 
@@ -81,17 +105,12 @@ export class AdicionarAnotacoes {
       // RESPONSABLE
       if (role === roleEnum.RESPONSIBLE) {
         this.etapa.set('aluno');
-
-        this.studentsService.myStudents().pipe(
-          takeUntilDestroyed(this.destroyRef),
-        ).subscribe();
+        this.carregarAlunos$.next('meus');
       }
 
       // TEACHER → BUSCAR TURMAS
       if (role === roleEnum.TEACHER) {
-        this.classroomsService.myClassrooms().pipe(
-          takeUntilDestroyed(this.destroyRef),
-        ).subscribe();
+        this.atualizarTurmas();
       }
     });
   }
@@ -100,39 +119,29 @@ export class AdicionarAnotacoes {
     this.turmaSelecionada.set(turma);
     this.alunoSelecionado.set(null);
 
-    this.studentsService.getByClassroom(turma.id).pipe(
-      takeUntilDestroyed(this.destroyRef),
-    ).subscribe({
-      next: () => {
-        // O signal do service (alunos) já foi atualizado; aqui só navega.
-        this.etapa.set('aluno');
-        focusMainHeading();
-      },
-      error: () => {
-        this.abrirModal('Erro ao carregar alunos da turma');
-      },
-    });
+    // switchMap: uma nova seleção cancela a requisição obsoleta anterior.
+    this.carregarAlunos$.next(turma.id);
   }
 
+  /** Subject de recarga de turmas — cada nova emissão cancela a anterior. */
+  private readonly atualizacaoTurmas$ = new Subject<void>();
+
   atualizarTurmas(): void {
-    this.classroomsService.myClassrooms().pipe(
-      takeUntilDestroyed(this.destroyRef),
-    ).subscribe({
-      error: () => this.abrirModal('Não foi possível atualizar as turmas.'),
-    });
+    this.atualizacaoTurmas$.next();
   }
 
   atualizarAlunos(): void {
     const turma = this.turmaSelecionada();
-    const request = this.role() === roleEnum.RESPONSIBLE
-      ? this.studentsService.myStudents()
-      : turma ? this.studentsService.getByClassroom(turma.id) : null;
+    const role = this.role();
 
-    request?.pipe(
-      takeUntilDestroyed(this.destroyRef),
-    ).subscribe({
-      error: () => this.abrirModal('Não foi possível atualizar os alunos.'),
-    });
+    if (role === roleEnum.RESPONSIBLE) {
+      this.carregarAlunos$.next('meus');
+      return;
+    }
+
+    if (!turma) return;
+
+    this.carregarAlunos$.next(turma.id);
   }
 
   selecionarAluno(aluno: SelectableAluno): void {
@@ -156,7 +165,9 @@ export class AdicionarAnotacoes {
     const aluno = this.alunoSelecionado();
     const role = this.role();
 
-    if (!aluno || !role) return;
+    if (!aluno || !role || this.salvando()) return;
+
+    this.salvando.set(true);
 
     const visibleToResponsible =
       role === roleEnum.TEACHER
@@ -170,27 +181,18 @@ export class AdicionarAnotacoes {
         takeUntilDestroyed(this.destroyRef),
       ).subscribe({
         next: () => {
+          this.salvando.set(false);
           this.formulario?.limpar();
-          this.abrirModal('Anotação salva com sucesso');
-
-          // this.etapa.set(role === roleEnum.RESPONSIBLE ? 'aluno' : 'turma');
+          this.abrirModal('Sucesso', 'Anotação salva com sucesso');
         },
         error: () => {
-          this.abrirModal('Erro ao salvar anotação');
+          this.salvando.set(false);
+          this.abrirModal('Erro', 'Erro ao salvar anotação');
         },
       });
   }
 
-  abrirModal(mensagem: string): void {
-    this.modalMensagem.set(mensagem);
-    this.modalAberto.set(true);
-    this.modalClass.set('modal fade show');
-    document.body.classList.add('modal-open');
-  }
-
-  fecharModal(): void {
-    this.modalAberto.set(false);
-    this.modalClass.set('modal fade');
-    document.body.classList.remove('modal-open');
+  abrirModal(titulo: string, mensagem: string): void {
+    this.statusModal?.open(titulo, mensagem);
   }
 }

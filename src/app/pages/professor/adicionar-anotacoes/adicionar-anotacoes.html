@@ -26,6 +26,7 @@
           : 'Adicionar anotação'
       "
       [mostrarPrivado]="role() === roleEnum.TEACHER"
+      [enviando]="salvando()"
       (voltar)="voltarAluno()"
       (salvar)="salvarAnotacao($event)"
     />
@@ -33,52 +34,4 @@
 
 </div>
 
-@if (modalClass().includes('show')) {
-  <div
-    class="modal-backdrop fade show"
-    role="presentation"
-    (click)="fecharModal()"
-    (keydown.enter)="fecharModal()"
-  ></div>
-}
-
-<div
-  appAccessibleModal
-  [aberto]="modalAberto()"
-  [class]="modalClass()"
-  tabindex="-1"
-  aria-modal="true"
-  role="dialog"
-  aria-labelledby="create-note-message-title"
-  aria-describedby="create-note-message-description"
->
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-
-      <div class="modal-header">
-        <h2 id="create-note-message-title" class="modal-title fs-5">Aviso</h2>
-        <button
-          type="button"
-          class="btn-close"
-          aria-label="Fechar aviso"
-          (click)="fecharModal()"
-        ></button>
-      </div>
-
-      <div class="modal-body" id="create-note-message-description">
-        <p>{{ modalMensagem() }}</p>
-      </div>
-
-      <div class="modal-footer">
-        <button
-          type="button"
-          class="btn btn-primary"
-          (click)="fecharModal()"
-        >
-          OK
-        </button>
-      </div>
-
-    </div>
-  </div>
-</div>
+<app-status-modal #statusModal />

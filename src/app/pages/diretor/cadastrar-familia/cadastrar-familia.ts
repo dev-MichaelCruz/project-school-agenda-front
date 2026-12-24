@@ -1,104 +1,91 @@
-import { Component, inject, ViewChild, ElementRef, AfterViewInit, OnInit, DestroyRef, signal } from '@angular/core';
+import { Component, inject, ViewChild, OnInit, DestroyRef, signal } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 
-import { FormArray, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import {
+  FormBuilder,
+  ReactiveFormsModule,
+  Validators,
+} from '@angular/forms';
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { FamilyService } from '../../../services/family/family.service';
-
 import { ChildDTO, FamilyDTO } from '../../../models/family.dto';
-
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
+import { StatusModal } from '../../../components/modal/status-modal';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
-import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusElement } from '../../../utils/focus-management';
-import {
-  BootstrapModalLike,
-  createBootstrapModal,
-} from '../../../utils/bootstrap-modal';
+import { extractErrorMessage } from '../../../utils/http-error';
 
-interface CadastrarFamiliaFormValue {
-  name: string | null;
-  lastName: string | null;
-  email: string | null;
-  password: string | null;
-  children: CriancasFormValue[] | null;
+/** Valor de um grupo de criança no formulário (turma selecionada por ID). */
+interface ChildFormValue {
+  name: string;
+  gender: string;
+  birthDate: string;
+  classroomId: number | null;
 }
-
-type CriancasFormValue = Record<string, unknown>;
 
 @Component({
   selector: 'app-cadastrar-familia',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, AccessibleControl, AccessibleForm, AccessibleModal],
+  imports: [
+    CommonModule,
+    ReactiveFormsModule,
+    StatusModal,
+    AccessibleControl,
+    AccessibleForm,
+  ],
   templateUrl: './cadastrar-familia.html',
   styleUrl: './cadastrar-familia.scss',
 })
-export class CadastrarFamilia implements AfterViewInit, OnInit {
+export class CadastrarFamilia implements OnInit {
   private readonly fb = inject(FormBuilder);
-
   private readonly familyService = inject(FamilyService);
-
   private readonly classroomsService = inject(ClassroomsService);
-
   private readonly destroyRef = inject(DestroyRef);
 
-  @ViewChild('statusModal')
-  readonly modalElement!: ElementRef<HTMLElement>;
-
-  private modalInstance: BootstrapModalLike | null = null;
-
-  modalTitle = signal('');
-
-  modalMessage = signal('');
+  @ViewChild('statusModal', { static: true })
+  readonly statusModal?: StatusModal;
 
   /** Fonte única da verdade: o signal exposto pelo service. */
   readonly classrooms = this.classroomsService.classrooms;
 
-  form = this.fb.group({
+  /** Bloqueia submits duplicados enquanto a requisição está pendente. */
+  readonly salvando = signal(false);
+
+  form = this.fb.nonNullable.group({
     name: ['', [Validators.required, Validators.minLength(2)]],
-
     lastName: ['', [Validators.required, Validators.minLength(2)]],
-
     email: ['', [Validators.required, Validators.email]],
-
     password: ['', [Validators.required, Validators.minLength(6), Validators.maxLength(255)]],
-
-    children: this.fb.array([this.createChild()]),
+    children: this.fb.array([this.createChild()], [Validators.minLength(1)]),
   });
 
   ngOnInit(): void {
-    this.classroomsService.getAll().pipe(
-      takeUntilDestroyed(this.destroyRef),
-    ).subscribe({
-      error: () => {
-        this.openModal('Erro', 'Não foi possível carregar as turmas.');
-      },
-    });
+    this.classroomsService
+      .getAll()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        error: () => {
+          this.statusModal?.open('Erro', 'Não foi possível carregar as turmas.');
+        },
+      });
   }
 
-  ngAfterViewInit(): void {
-    this.modalInstance = createBootstrapModal(this.modalElement?.nativeElement ?? null);
+  get children() {
+    return this.form.controls.children;
   }
 
-  get children(): FormArray {
-    return this.form.get('children') as FormArray;
-  }
-
-  private createChild(): FormGroup {
-    return this.fb.group({
+  private createChild() {
+    return this.fb.nonNullable.group({
       name: ['', [Validators.required]],
-
       gender: ['', [Validators.required]],
-
       birthDate: ['', [Validators.required]],
-
-      classroom: ['', [Validators.required]],
+      // A turma é selecionada pelo ID (não pelo nome), evitando fallbacks.
+      classroomId: [null as number | null, [Validators.required]],
     });
   }
 
@@ -114,78 +101,58 @@ export class CadastrarFamilia implements AfterViewInit, OnInit {
     }
   }
 
-  openModal(title: string, message: string): void {
-    this.modalTitle.set(title);
-    this.modalMessage.set(message);
-    this.modalInstance?.show();
-  }
-
-  closeModal(): void {
-    this.modalInstance?.hide();
-  }
-
   register(): void {
-    if (this.form.invalid || this.children.length === 0) {
+    if (this.form.invalid || this.salvando()) {
       this.form.markAllAsTouched();
-
       return;
     }
 
-    const familyDTO = this.buildFamilyDTO(this.form.getRawValue());
+    this.salvando.set(true);
 
-    this.familyService.create(familyDTO).subscribe({
-      next: (response) => {
-        this.openModal('Sucesso', `Família ${response.name} cadastrada com sucesso!`);
-
-        this.resetForm();
-      },
-
-      error: (error) => {
-        this.openModal('Erro', this.extractErrorMessage(error, 'Erro desconhecido ao cadastrar família.'));
-      },
-    });
+    this.familyService
+      .create(this.buildFamilyDTO(this.form.getRawValue()))
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          this.salvando.set(false);
+          this.statusModal?.open('Sucesso', `Família ${response.name} cadastrada com sucesso!`);
+          this.resetForm();
+        },
+        error: (error) => {
+          this.salvando.set(false);
+          this.statusModal?.open(
+            'Erro',
+            extractErrorMessage(error, 'Erro desconhecido ao cadastrar família.'),
+          );
+        },
+      });
   }
 
-  private buildFamilyDTO(formValue: CadastrarFamiliaFormValue): FamilyDTO {
+  private buildFamilyDTO(formValue: {
+    name: string;
+    lastName: string;
+    email: string;
+    password: string;
+    children: ChildFormValue[];
+  }): FamilyDTO {
     return {
-      firstName: formValue.name ?? '',
-      lastName: formValue.lastName ?? '',
-      email: formValue.email ?? '',
-      password: formValue.password ?? '',
-      children: (formValue.children ?? []).map((child) => this.buildChildDTO(child)),
+      firstName: formValue.name,
+      lastName: formValue.lastName,
+      email: formValue.email,
+      password: formValue.password,
+      children: formValue.children.map((child) => ({
+        name: child.name,
+        gender: child.gender === 'M' ? 'MALE' : 'FEMALE',
+        birthDate: child.birthDate,
+        // O ID já vem do select; sem busca por nome e sem fallback 0.
+        classroomId: child.classroomId as number,
+      })) satisfies ChildDTO[],
     };
-  }
-
-  private buildChildDTO(child: CriancasFormValue): ChildDTO {
-    return {
-      name: child['name'] as string ?? '',
-      gender: child['gender'] === 'M' ? 'MALE' : 'FEMALE',
-      birthDate: child['birthDate'] as string ?? '',
-      classroomId: this.resolveClassroomId(child['classroom'] as string | null),
-    };
-  }
-
-  private resolveClassroomId(classroomName: string | null): number {
-    return this.classrooms().find((classroom) => classroom.name === classroomName)?.id ?? 0;
-  }
-
-  private extractErrorMessage(error: unknown, fallback: string): string {
-    const body = (error as HttpErrorResponse | null)?.error as unknown;
-    if (typeof body === 'string') return body;
-    if (typeof body === 'object' && body !== null) {
-      const record = body as Record<string, unknown>;
-      if (typeof record['message'] === 'string') return record['message'];
-      if (typeof record['error'] === 'string') return record['error'];
-      if (Array.isArray(record['errors'])) return record['errors'].join(', ');
-    }
-    return fallback;
   }
 
   private resetForm(): void {
     this.form.reset();
-
     this.children.clear();
-
     this.children.push(this.createChild());
   }
 }

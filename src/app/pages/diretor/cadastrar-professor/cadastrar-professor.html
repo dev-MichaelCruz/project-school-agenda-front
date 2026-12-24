@@ -101,10 +101,10 @@
               <div class="w-100">
                 <label class="visually-hidden" [for]="'teacher-class-' + $index">Turma {{ $index + 1 }}</label>
                 <select class="form-select" [id]="'teacher-class-' + $index" [formControlName]="$index">
-                  <option value>Selecione a turma</option>
+                  <option [ngValue]="null">Selecione a turma</option>
 
                   @for (item of availableClassrooms(); track item.id) {
-                    <option [value]="item.name">
+                    <option [ngValue]="item.id">
                       {{ item.name }}
                     </option>
                   }
@@ -142,32 +142,15 @@
       </div>
     </fieldset>
 
-    <button type="submit" class="btn btn-primary btn-default-green">Cadastrar</button>
+    <button
+      type="submit"
+      class="btn btn-primary btn-default-green"
+      [disabled]="salvando()"
+      [attr.aria-busy]="salvando() ? 'true' : null"
+    >
+      {{ salvando() ? 'Cadastrando...' : 'Cadastrar' }}
+    </button>
   </form>
 </div>
 
-<!-- MODAL -->
-
-<div #statusModal appAccessibleModal class="modal fade" tabindex="-1" aria-hidden="true" aria-labelledby="teacher-modal-title" aria-describedby="teacher-modal-description">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 id="teacher-modal-title" class="modal-title fs-5">
-          {{ modalTitle() }}
-        </h2>
-
-        <button type="button" class="btn-close" aria-label="Fechar aviso" (click)="closeModal()"></button>
-      </div>
-
-      <div class="modal-body" id="teacher-modal-description">
-        <p>
-          {{ modalMessage() }}
-        </p>
-      </div>
-
-      <div class="modal-footer">
-        <button type="button" class="btn btn-primary" (click)="closeModal()">OK</button>
-      </div>
-    </div>
-  </div>
-</div>
+<app-status-modal #statusModal />

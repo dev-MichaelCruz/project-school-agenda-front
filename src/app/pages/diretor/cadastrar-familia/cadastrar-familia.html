@@ -1,4 +1,4 @@
-﻿<div class="page-content management-page p-4">
+<div class="page-content management-page p-4">
   <header class="page-header">
     <h2 id="family-title">Cadastrar família</h2>
   </header>
@@ -13,13 +13,13 @@
         <input type="text" class="form-control" formControlName="name"
           id="name" autocomplete="given-name" />
 
-        @if (form.get('name')?.touched && form.get('name')?.invalid) {
+        @if (form.controls.name.touched && form.controls.name.invalid) {
         <small id="name-error" class="text-danger" aria-live="polite">
-          @if (form.get('name')?.errors?.['required']) {
+          @if (form.controls.name.errors?.['required']) {
           Nome é obrigatório.
           }
 
-          @if (form.get('name')?.errors?.['minlength']) {
+          @if (form.controls.name.errors?.['minlength']) {
           Nome deve conter ao menos 2 caracteres.
           }
         </small>
@@ -32,13 +32,13 @@
         <input type="text" class="form-control" id="lastname"
           formControlName="lastName" autocomplete="family-name" />
 
-        @if (form.get('lastName')?.touched && form.get('lastName')?.invalid) {
+        @if (form.controls.lastName.touched && form.controls.lastName.invalid) {
         <small id="lastname-error" class="text-danger" aria-live="polite">
-          @if (form.get('lastName')?.errors?.['required']) {
+          @if (form.controls.lastName.errors?.['required']) {
           Sobrenome é obrigatório.
           }
 
-          @if (form.get('lastName')?.errors?.['minlength']) {
+          @if (form.controls.lastName.errors?.['minlength']) {
           Sobrenome deve conter ao menos 2 caracteres.
           }
         </small>
@@ -52,13 +52,13 @@
         <input type="email" class="form-control" id="email"
           formControlName="email" autocomplete="email" inputmode="email" autocapitalize="none" />
 
-        @if (form.get('email')?.touched && form.get('email')?.invalid) {
+        @if (form.controls.email.touched && form.controls.email.invalid) {
         <small id="email-error" class="text-danger" aria-live="polite">
-          @if (form.get('email')?.errors?.['required']) {
+          @if (form.controls.email.errors?.['required']) {
           E-mail é obrigatório.
           }
 
-          @if (form.get('email')?.errors?.['email']) {
+          @if (form.controls.email.errors?.['email']) {
           Digite um e-mail válido.
           }
         </small>
@@ -72,17 +72,17 @@
         <input type="password" id="password" class="form-control"
           formControlName="password" autocomplete="new-password" />
 
-        @if (form.get('password')?.touched && form.get('password')?.invalid) {
+        @if (form.controls.password.touched && form.controls.password.invalid) {
         <small id="password-error" class="text-danger" aria-live="polite">
-          @if (form.get('password')?.errors?.['required']) {
+          @if (form.controls.password.errors?.['required']) {
           Senha é obrigatória.
           }
 
-          @if (form.get('password')?.errors?.['minlength']) {
+          @if (form.controls.password.errors?.['minlength']) {
           Senha deve conter ao menos 6 caracteres.
           }
 
-          @if (form.get('password')?.errors?.['maxlength']) {
+          @if (form.controls.password.errors?.['maxlength']) {
           Senha excede o tamanho máximo permitido.
           }
         </small>
@@ -104,13 +104,10 @@
           <label class="form-label" [for]="'child_name_' + $index"> Nome da
             criança </label>
 
-          <input
-            type="text"
-            class="form-control"
-            [id]="'child_name_' + $index"
+          <input type="text" class="form-control" [id]="'child_name_' + $index"
             formControlName="name" />
 
-          @if (crianca.get('nome')?.touched && crianca.get('nome')?.invalid) {
+          @if (crianca.controls.name.touched && crianca.controls.name.invalid) {
           <small [id]="'child_name_' + $index + '-error'" class="text-danger" aria-live="polite"> Nome da criança é obrigatório. </small>
           }
         </div>
@@ -127,7 +124,7 @@
             <option value="F">Feminino</option>
           </select>
 
-          @if (crianca.get('sexo')?.touched && crianca.get('sexo')?.invalid) {
+          @if (crianca.controls.gender.touched && crianca.controls.gender.invalid) {
           <small [id]="'gender' + $index + '-error'" class="text-danger" aria-live="polite"> Sexo é obrigatório. </small>
           }
         </div>
@@ -136,14 +133,11 @@
           <label class="form-label" [for]="'datebirth' + $index"> Data de
             nascimento </label>
 
-          <input
-            type="date"
-            class="form-control"
-            [id]="'datebirth' + $index"
+          <input type="date" class="form-control" [id]="'datebirth' + $index"
             formControlName="birthDate" />
 
-          @if (crianca.get('nascimento')?.touched &&
-          crianca.get('nascimento')?.invalid) {
+          @if (crianca.controls.birthDate.touched &&
+          crianca.controls.birthDate.invalid) {
           <small [id]="'datebirth' + $index + '-error'" class="text-danger" aria-live="polite"> Data de nascimento é obrigatória. </small>
           }
         </div>
@@ -151,27 +145,25 @@
         <div class="child-class col-md-3 col-8">
           <label class="form-label" [for]="'class' + $index"> Turma </label>
 
-          <select class="form-select" formControlName="classroom"
+          <select class="form-select" formControlName="classroomId"
             [id]="'class' + $index">
-            <option value>Selecione a turma</option>
+            <option [value]="null">Selecione a turma</option>
 
             @for (classroom of classrooms(); track classroom.id) {
-            <option [value]="classroom.name">
+            <option [value]="classroom.id">
               {{ classroom.name }}
             </option>
             }
           </select>
 
-          @if (crianca.get('turma')?.touched && crianca.get('turma')?.invalid) {
+          @if (crianca.controls.classroomId.touched && crianca.controls.classroomId.invalid) {
           <small [id]="'class' + $index + '-error'" class="text-danger" aria-live="polite"> Turma é obrigatória. </small>
           }
         </div>
 
         @if ($index > 0) {
         <div class="child-remove col-md-1 col-2 mt-4">
-          <button
-            type="button"
-            [attr.aria-label]="'Remover criança ' + ($index + 1)"
+          <button type="button" [attr.aria-label]="'Remover criança ' + ($index + 1)"
             class="btn-remove-circle btn btn-rounded btn-danger"
             (click)="removeChild($index)">
             <i class="bi bi-dash" aria-hidden="true"></i>
@@ -181,9 +173,7 @@
 
         @if ($index === children.length - 1) {
         <div class="col-md-1 col-2 mt-4 d-none d-md-block">
-          <button
-            type="button"
-            aria-label="Adicionar criança"
+          <button type="button" aria-label="Adicionar criança"
             class="btn-add-circle btn btn-rounded btn-secondary"
             (click)="addChild()">
             <i class="bi bi-plus" aria-hidden="true"></i>
@@ -200,39 +190,14 @@
       </button>
     </div>
 
-    <button
-      type="submit"
-      class="btn btn-primary btn-default-green mt-3 px-4"
-      [disabled]="children.length === 0">
-      Cadastrar
+    <button type="submit" class="btn btn-primary btn-default-green mt-3 px-4"
+      [disabled]="children.length === 0 || salvando()"
+      [attr.aria-busy]="salvando() ? 'true' : null">
+      {{ salvando() ? 'Cadastrando…' : 'Cadastrar' }}
     </button>
   </form>
 </div>
 
-<!-- MODAL -->
+<!-- MODAL COMPARTILHADO -->
 
-<div #statusModal appAccessibleModal class="modal fade" tabindex="-1" aria-hidden="true" aria-labelledby="family-modal-title" aria-describedby="family-modal-description">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 id="family-modal-title" class="modal-title fs-5">
-          {{ modalTitle() }}
-        </h2>
-
-        <button type="button" class="btn-close" aria-label="Fechar aviso"
-          (click)="closeModal()"></button>
-      </div>
-
-      <div class="modal-body" id="family-modal-description">
-        <p>
-          {{ modalMessage() }}
-        </p>
-      </div>
-
-      <div class="modal-footer">
-        <button type="button" class="btn btn-primary"
-          (click)="closeModal()">OK</button>
-      </div>
-    </div>
-  </div>
-</div>
+<app-status-modal #statusModal />

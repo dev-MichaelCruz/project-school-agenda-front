@@ -1,6 +1,6 @@
-﻿import { AfterViewInit, Component, ElementRef, OnInit, ViewChild, inject, DestroyRef, signal } from '@angular/core';
+﻿import { Component, OnInit, ViewChild, inject, DestroyRef, signal } from '@angular/core';
 
-import { FormArray, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 
 import { CommonModule } from '@angular/common';
 
@@ -10,23 +10,20 @@ import { ClassroomsService } from '../../../services/classrooms/classrooms.servi
 
 import { TeacherDTO } from '../../../models/teacher.dto';
 import { TeachersService } from '../../../services/teachers/teachers.service';
+import { StatusModal } from '../../../components/modal/status-modal';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
-import { AccessibleModal } from '../../../directives/accessible-modal';
 import { focusElement } from '../../../utils/focus-management';
-import {
-  BootstrapModalLike,
-  createBootstrapModal,
-} from '../../../utils/bootstrap-modal';
+import { extractErrorMessage } from '../../../utils/http-error';
 
 @Component({
   selector: 'app-cadastrar-professor',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, AccessibleControl, AccessibleForm, AccessibleModal],
+  imports: [CommonModule, ReactiveFormsModule, StatusModal, AccessibleControl, AccessibleForm],
   templateUrl: './cadastrar-professor.html',
   styleUrl: './cadastrar-professor.scss',
 })
-export class CadastrarProfessor implements OnInit, AfterViewInit {
+export class CadastrarProfessor implements OnInit {
   private readonly fb = inject(FormBuilder);
 
   private readonly classroomsService = inject(ClassroomsService);
@@ -35,50 +32,45 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
 
   private readonly destroyRef = inject(DestroyRef);
 
-  @ViewChild('statusModal')
-  readonly modalElement!: ElementRef<HTMLElement>;
-
-  private modalInstance: BootstrapModalLike | null = null;
-
-  readonly modalTitle = signal('');
-
-  readonly modalMessage = signal('');
+  @ViewChild('statusModal', { static: true })
+  readonly statusModal?: StatusModal;
 
   /** Fonte única da verdade: o signal exposto pelo service. */
   readonly availableClassrooms = this.classroomsService.classrooms;
 
-  form = this.fb.group({
+  /** Bloqueia submits duplicados enquanto a requisição está pendente. */
+  readonly salvando = signal(false);
+
+  form = this.fb.nonNullable.group({
     name: ['', [Validators.required, Validators.minLength(2)]],
-
     lastName: ['', [Validators.required, Validators.minLength(2)]],
-
     email: ['', [Validators.required, Validators.email]],
-
     password: ['', [Validators.required, Validators.minLength(6), Validators.maxLength(255)]],
-
-    classrooms: this.fb.array([this.fb.control('', Validators.required)]),
+    classrooms: this.fb.array([this.createClassroom()]),
   });
 
   ngOnInit(): void {
-    this.classroomsService.getAll().pipe(
-      takeUntilDestroyed(this.destroyRef),
-    ).subscribe({
-      error: () => {
-        this.openModal('Erro', 'Não foi possível carregar as turmas.');
-      },
-    });
+    this.classroomsService
+      .getAll()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        error: () => {
+          this.statusModal?.open('Erro', 'Não foi possível carregar as turmas.');
+        },
+      });
   }
 
-  ngAfterViewInit(): void {
-    this.modalInstance = createBootstrapModal(this.modalElement?.nativeElement ?? null);
+  get classrooms() {
+    return this.form.controls.classrooms;
   }
 
-  get classrooms(): FormArray {
-    return this.form.get('classrooms') as FormArray;
+  private createClassroom() {
+    // A turma é selecionada pelo ID (não pelo nome), evitando busca e fallbacks.
+    return this.fb.control<number | null>(null, [Validators.required]);
   }
 
   addClassroom(): void {
-    this.classrooms.push(this.fb.control('', Validators.required));
+    this.classrooms.push(this.createClassroom());
     focusElement(`#teacher-class-${this.classrooms.length - 1}`);
   }
 
@@ -89,69 +81,51 @@ export class CadastrarProfessor implements OnInit, AfterViewInit {
     }
   }
 
-  openModal(title: string, message: string): void {
-    this.modalTitle.set(title);
-    this.modalMessage.set(message);
-    this.modalInstance?.show();
-  }
-
-  closeModal(): void {
-    this.modalInstance?.hide();
-  }
-
   register(): void {
-    if (this.form.invalid) {
+    if (this.form.invalid || this.salvando()) {
       this.form.markAllAsTouched();
 
       return;
     }
 
+    this.salvando.set(true);
+
     const formValue = this.form.getRawValue();
 
-    const classroomIds = (formValue.classrooms ?? [])
-      .map((classroomName) => {
-        return this.availableClassrooms().find((classroom) => classroom.name === classroomName)?.id;
-      })
-      .filter((id): id is number => !!id);
+    const classroomIds = formValue.classrooms
+      .map((id) => id as number)
+      .filter((id): id is number => id != null);
 
     const teacherDTO: TeacherDTO = {
-      firstName: formValue.name ?? '',
-
-      lastName: formValue.lastName ?? '',
-
-      email: formValue.email ?? '',
-
-      password: formValue.password ?? '',
-
+      firstName: formValue.name,
+      lastName: formValue.lastName,
+      email: formValue.email,
+      password: formValue.password,
       classroomIds,
     };
 
-    this.teachersService.create(teacherDTO).subscribe({
-      next: (response) => {
-        this.openModal('Sucesso', `Professor ${response.name} cadastrado com sucesso!`);
+    this.teachersService
+      .create(teacherDTO)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          this.salvando.set(false);
+          this.statusModal?.open('Sucesso', `Professor ${response.name} cadastrado com sucesso!`);
+          this.resetForm();
+        },
+        error: (error) => {
+          this.salvando.set(false);
+          this.statusModal?.open(
+            'Erro',
+            extractErrorMessage(error, 'Erro desconhecido ao cadastrar professor.'),
+          );
+        },
+      });
+  }
 
-        this.form.reset();
-
-        this.classrooms.clear();
-
-        this.classrooms.push(this.fb.control('', Validators.required));
-      },
-
-      error: (error) => {
-        let message = 'Erro desconhecido ao cadastrar professor.';
-
-        if (typeof error?.error === 'string') {
-          message = error.error;
-        } else if (error?.error?.message) {
-          message = error.error.message;
-        } else if (error?.error?.error) {
-          message = error.error.error;
-        } else if (Array.isArray(error?.error?.errors)) {
-          message = error.error.errors.join(', ');
-        }
-
-        this.openModal('Erro', message);
-      },
-    });
+  private resetForm(): void {
+    this.form.reset();
+    this.classrooms.clear();
+    this.classrooms.push(this.createClassroom());
   }
 }

@@ -1,7 +1,6 @@
 import { CommonModule } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 
-import { Component, DestroyRef, inject, OnInit, signal, ViewChild, ElementRef } from '@angular/core';
+import { Component, DestroyRef, inject, OnInit, signal, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timeout, TimeoutError } from 'rxjs';
 import { DataFeedback } from '../../../components/data-feedback/data-feedback';
@@ -12,18 +11,24 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Classroom } from '../../../models/classrooms.dto';
 
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
+import { ConfirmModal } from '../../../components/modal/confirm-modal';
+import { StatusModal } from '../../../components/modal/status-modal';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
-import { AccessibleModal } from '../../../directives/accessible-modal';
-import {
-  BootstrapModalLike,
-  createBootstrapModal,
-} from '../../../utils/bootstrap-modal';
+import { extractErrorMessage } from '../../../utils/http-error';
 
 @Component({
   selector: 'app-gerenciar-turmas',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, DataFeedback, AccessibleControl, AccessibleForm, AccessibleModal],
+  imports: [
+    CommonModule,
+    ReactiveFormsModule,
+    DataFeedback,
+    ConfirmModal,
+    StatusModal,
+    AccessibleControl,
+    AccessibleForm,
+  ],
   templateUrl: './gerenciar-turmas.html',
   styleUrl: './gerenciar-turmas.scss',
 })
@@ -40,20 +45,23 @@ export class GerenciarTurmas implements OnInit {
 
   submitted = signal(false);
 
+  /** Bloqueia cadastros/exclusões duplicados enquanto há requisição pendente. */
+  readonly salvando = signal(false);
+
+  readonly excluindo = signal(false);
+
   turmaSelecionada = signal<Classroom | null>(null);
 
-  modalMensagem = signal('');
+  /** Mensagem de erro exibida no modal de confirmação de exclusão. */
+  erroExclusao = signal('');
 
-  @ViewChild('modalExcluirTurma')
-  private modalExcluirElement!: ElementRef<HTMLElement>;
+  @ViewChild('confirmModal', { static: true })
+  readonly confirmModal?: ConfirmModal;
 
-  @ViewChild('modalMensagemTurma')
-  private modalMensagemElement!: ElementRef<HTMLElement>;
+  @ViewChild('statusModal', { static: true })
+  readonly statusModal?: StatusModal;
 
-  private modalExcluirInstance: BootstrapModalLike | null = null;
-  private modalMensagemInstance: BootstrapModalLike | null = null;
-
-  form = this.fb.group({
+  form = this.fb.nonNullable.group({
     turma: ['', Validators.required],
   });
 
@@ -84,84 +92,74 @@ export class GerenciarTurmas implements OnInit {
   cadastrar(): void {
     this.submitted.set(true);
 
-    if (this.form.invalid) {
+    if (this.form.invalid || this.salvando()) {
       this.form.markAllAsTouched();
       return;
     }
 
-    const nome = this.form.getRawValue().turma?.trim();
+    const nome = this.form.controls.turma.value.trim();
 
     if (!nome) return;
 
-    this.classroomsService.create(nome).subscribe({
-      next: () => {
-        this.carregarTurmas();
+    this.salvando.set(true);
 
-        this.form.reset();
+    this.classroomsService
+      .create(nome)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.salvando.set(false);
 
-        this.submitted.set(false);
+          this.carregarTurmas();
 
-        this.abrirModalMensagem('Turma cadastrada com sucesso.');
-      },
+          this.form.reset();
 
-      error: (error: unknown) => {
-        this.abrirModalMensagem(extractErrorMessage(error, 'Erro ao cadastrar turma.'));
-      },
-    });
+          this.abrirModalMensagem('Sucesso', 'Turma cadastrada com sucesso.');
+        },
+
+        error: (error: unknown) => {
+          this.salvando.set(false);
+          this.abrirModalMensagem('Erro', extractErrorMessage(error, 'Erro ao cadastrar turma.'));
+        },
+      });
   }
 
   abrirModalExcluir(turma: Classroom): void {
+    this.erroExclusao.set('');
     this.turmaSelecionada.set(turma);
-
-    if (!this.modalExcluirElement?.nativeElement) return;
-
-    this.modalExcluirInstance ??= createBootstrapModal(this.modalExcluirElement.nativeElement);
-
-    this.modalExcluirInstance?.show();
+    this.confirmModal?.open();
   }
 
   confirmarExclusao(): void {
     const turma = this.turmaSelecionada();
 
-    if (!turma) return;
+    if (!turma || this.excluindo()) return;
 
-    this.classroomsService.remove(turma.id).subscribe({
-      next: () => {
-        // O signal do service já sincroniza a lista localmente via tap.
+    this.excluindo.set(true);
 
-        this.fecharModalExcluir();
+    this.classroomsService
+      .remove(turma.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.excluindo.set(false);
 
-        this.abrirModalMensagem('Turma deletada com sucesso.');
-      },
+          // O signal do service já sincroniza a lista localmente via tap.
+          this.confirmModal?.close();
 
-      error: (error: unknown) => {
-        this.fecharModalExcluir();
+          this.abrirModalMensagem('Sucesso', 'Turma deletada com sucesso.');
+        },
 
-        this.abrirModalMensagem(extractErrorMessage(error, 'Erro ao deletar turma.'));
-      },
-    });
+        error: (error: unknown) => {
+          this.excluindo.set(false);
+          this.erroExclusao.set(
+            extractErrorMessage(error, 'Erro ao deletar turma.'),
+          );
+        },
+      });
   }
 
-  fecharModalExcluir(): void {
-    if (this.modalExcluirInstance) {
-      this.modalExcluirInstance.hide();
-    }
+  private abrirModalMensagem(titulo: string, mensagem: string): void {
+    this.statusModal?.open(titulo, mensagem);
   }
-
-  abrirModalMensagem(mensagem: string): void {
-    this.modalMensagem.set(mensagem);
-
-    if (!this.modalMensagemElement?.nativeElement) return;
-
-    this.modalMensagemInstance ??= createBootstrapModal(this.modalMensagemElement.nativeElement);
-
-    this.modalMensagemInstance?.show();
-  }
-}
-
-function extractErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof HttpErrorResponse && typeof error.error === 'string') {
-    return error.error;
-  }
-  return fallback;
 }

@@ -79,8 +79,10 @@
     <button
       type="submit"
       class="btn btn-success"
-      >
-      Salvar
+      [disabled]="enviando()"
+      [attr.aria-busy]="enviando() ? 'true' : null"
+    >
+      {{ enviando() ? 'Salvando...' : 'Salvar' }}
     </button>
 
   </div>

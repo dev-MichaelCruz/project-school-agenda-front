@@ -1,9 +1,8 @@
-import { Component, DestroyRef, OnInit, inject, signal, ViewChild, ElementRef } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timeout, TimeoutError } from 'rxjs';
 
 import { CommonModule } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 import { ListToolbar } from '../../../components/list-toolbar/list-toolbar';
 import { DataFeedback } from '../../../components/data-feedback/data-feedback';
 import { DATA_LOAD_TIMEOUT_MS, DataLoadState } from '../../../utils/data-load-state';
@@ -11,17 +10,14 @@ import { matchesSearch } from '../../../utils/search';
 
 import { TeacherResponseDTO } from '../../../models/teacher.dto';
 import { TeachersService } from '../../../services/teachers/teachers.service';
-import { AccessibleModal } from '../../../directives/accessible-modal';
+import { ConfirmModal } from '../../../components/modal/confirm-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
-import {
-  BootstrapModalLike,
-  createBootstrapModal,
-} from '../../../utils/bootstrap-modal';
+import { extractErrorMessage } from '../../../utils/http-error';
 
 @Component({
   selector: 'app-deletar-professor',
   standalone: true,
-  imports: [CommonModule, ListToolbar, DataFeedback, AccessibleModal],
+  imports: [CommonModule, ListToolbar, DataFeedback, ConfirmModal],
   templateUrl: './deletar-professor.html',
   styleUrl: './deletar-professor.scss',
 })
@@ -46,10 +42,11 @@ export class DeletarProfessor implements OnInit {
   toastMensagem = '';
   erroExclusao = signal('');
 
-  @ViewChild('modalDeleteProfessor')
-  private modalElement!: ElementRef<HTMLElement>;
+  /** Bloqueia exclusões duplicadas enquanto a requisição está pendente. */
+  readonly excluindo = signal(false);
 
-  private modalInstance: BootstrapModalLike | null = null;
+  @ViewChild('confirmModal', { static: true })
+  readonly confirmModal?: ConfirmModal;
 
   fecharMensagem(): void {
     this.toastVisivel = false;
@@ -83,46 +80,37 @@ export class DeletarProfessor implements OnInit {
   abrirModal(professor: TeacherResponseDTO): void {
     this.erroExclusao.set('');
     this.professorSelecionado = professor;
-
-    if (!this.modalElement?.nativeElement) return;
-
-    this.modalInstance ??= createBootstrapModal(this.modalElement.nativeElement);
-    this.modalInstance?.show();
+    this.confirmModal?.open();
   }
 
   confirmarDelete(): void {
-    if (!this.professorSelecionado) return;
+    if (!this.professorSelecionado || this.excluindo()) return;
+
+    this.excluindo.set(true);
 
     const nome = this.professorSelecionado.name;
 
-    this.professorService.remove(this.professorSelecionado.teacherId).subscribe({
-      next: () => {
-        // O signal do service já sincroniza a lista localmente via tap.
+    this.professorService
+      .remove(this.professorSelecionado.teacherId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.excluindo.set(false);
 
-        if (this.modalInstance) {
-          this.modalInstance.hide();
-        }
+          // O signal do service já sincroniza a lista localmente via tap.
+          this.confirmModal?.close();
 
-        this.toastMensagem = `O professor ${nome} foi deletado com sucesso`;
+          this.toastMensagem = `O professor ${nome} foi deletado com sucesso`;
 
-        this.toastVisivel = true;
+          this.toastVisivel = true;
 
-      },
+          focusMainHeading();
+        },
 
-      error: (err: unknown) => {
-        let mensagem = 'Erro ao deletar professor.';
-
-        if (err instanceof HttpErrorResponse) {
-          const body = err.error as unknown;
-          if (typeof body === 'string') {
-            mensagem = body;
-          } else if (typeof body === 'object' && body !== null && typeof (body as Record<string, unknown>)['message'] === 'string') {
-            mensagem = (body as Record<string, string>)['message'];
-          }
-        }
-
-        this.erroExclusao.set(mensagem);
-      },
-    });
+        error: (err: unknown) => {
+          this.excluindo.set(false);
+          this.erroExclusao.set(extractErrorMessage(err, 'Erro ao deletar professor.'));
+        },
+      });
   }
 }

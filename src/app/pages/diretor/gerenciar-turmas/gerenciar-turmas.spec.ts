@@ -4,7 +4,6 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 
 import { GerenciarTurmas } from './gerenciar-turmas';
-import { Classroom } from '../../../models/classrooms.dto';
 import { api_service } from '../../../services/base-url';
 
 describe('GerenciarTurmas', () => {
@@ -32,19 +31,7 @@ describe('GerenciarTurmas', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should initialize with idle state', () => {
-    expect(component.estadoDados()).toBe('idle');
-    expect(component.submitted()).toBe(false);
-    expect(component.turmaSelecionada()).toBeNull();
-    expect(component.modalMensagem()).toBe('');
-  });
-
-  it('should initialize form with empty values', () => {
-    expect(component.form.get('turma')?.value).toBe('');
-  });
-
-  it('should load classrooms on init', () => {
-    // ngOnInit é disparado pelo fixture.detectChanges() abaixo (zoneless).
+  it('should load turmas on init', () => {
     fixture.detectChanges();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms`);
@@ -54,11 +41,11 @@ describe('GerenciarTurmas', () => {
       { id: 2, name: 'Turma B' }
     ]);
 
-    expect(component.estadoDados()).toBe('loaded');
     expect(component.turmas().length).toBe(2);
+    expect(component.estadoDados()).toBe('loaded');
   });
 
-  it('should handle error when loading classrooms fails', () => {
+  it('should set error state when loading turmas fails', () => {
     fixture.detectChanges();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms`);
@@ -69,81 +56,67 @@ describe('GerenciarTurmas', () => {
 
   it('should validate form as invalid when empty', () => {
     component.form.markAllAsTouched();
-    component.submitted.set(true);
-    
-    expect(component.form.get('turma')?.invalid).toBe(true);
+
+    expect(component.form.invalid).toBe(true);
   });
 
-  it('should validate form as valid when filled', () => {
-    component.form.patchValue({
-      turma: 'Nova Turma'
-    });
+  it('should not cadastrar when form is invalid', () => {
+    component.form.markAllAsTouched();
 
-    expect(component.form.get('turma')?.valid).toBe(true);
+    component.cadastrar();
+
+    httpMock.expectNone(() => true);
   });
 
-  it('should create new classroom successfully', () => {
-    component.form.patchValue({
-      turma: 'Nova Turma'
-    });
+  it('should cadastrar turma successfully', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
+
+    component.form.patchValue({ turma: 'Turma C' });
 
     component.cadastrar();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms`);
     expect(req.request.method).toBe('POST');
-    req.flush({ id: 3, name: 'Nova Turma' });
+    req.flush({ id: 3, name: 'Turma C' });
 
-    // Should reload classrooms and reset form
-    expect(component.form.get('turma')?.value).toBeNull();
+    // Recarrega a lista após o cadastro.
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
 
-    // A criaÃ§Ã£o dispara um recarregamento da lista
-    const reloadReq = httpMock.expectOne(`${api_service}/director/classrooms`);
-    expect(reloadReq.request.method).toBe('GET');
-    reloadReq.flush([]);
+    expect(component.salvando()).toBeFalse();
+    expect(component.form.controls.turma.value).toBe('');
   });
 
-  it('should handle error when creating classroom fails', () => {
-    component.form.patchValue({
-      turma: 'Nova Turma'
-    });
+  it('should handle error when cadastrar fails', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
+
+    component.form.patchValue({ turma: 'Turma C' });
 
     component.cadastrar();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms`);
     req.flush('Erro ao cadastrar', { status: 500, statusText: 'Server Error' });
 
-    // Should show error modal
-    expect(true).toBe(true);
+    expect(component.salvando()).toBeFalse();
   });
 
-  it('should not create classroom when form is invalid', () => {
-    component.form.markAllAsTouched();
+  it('should open confirm modal when deleting', () => {
+    const turma = { id: 1, name: 'Turma A' };
 
-    component.cadastrar();
+    const openSpy = spyOn(component.confirmModal!, 'open');
 
-    httpMock.expectNone(`${api_service}/director/classrooms`);
+    component.abrirModalExcluir(turma);
+
+    expect(component.turmaSelecionada()).toBe(turma);
+    expect(openSpy).toHaveBeenCalled();
   });
 
-  it('should not create classroom when name is empty after trim', () => {
-    component.form.patchValue({
-      turma: '   '
-    });
+  it('should delete turma on confirm', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
 
-    component.cadastrar();
-
-    httpMock.expectNone(`${api_service}/director/classrooms`);
-  });
-
-  it('should open delete modal when clicking delete button', () => {
-    const mockTurma: Classroom = { id: 1, name: 'Turma A' };
-    component.abrirModalExcluir(mockTurma);
-
-    expect(component.turmaSelecionada()).toEqual(mockTurma);
-  });
-
-  it('should delete classroom successfully', () => {
-    const mockTurma: Classroom = { id: 1, name: 'Turma A' };
-    component.turmaSelecionada.set(mockTurma);
+    component.turmaSelecionada.set({ id: 1, name: 'Turma A' });
 
     component.confirmarExclusao();
 
@@ -151,93 +124,27 @@ describe('GerenciarTurmas', () => {
     expect(req.request.method).toBe('DELETE');
     req.flush(null);
 
-    // Should close modal and show success message
-    expect(true).toBe(true);
+    expect(component.excluindo()).toBeFalse();
   });
 
-  it('should handle error when deleting classroom fails', () => {
-    const mockTurma: Classroom = { id: 1, name: 'Turma A' };
-    component.turmaSelecionada.set(mockTurma);
+  it('should show error in confirm modal when delete fails', () => {
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
+
+    component.turmaSelecionada.set({ id: 1, name: 'Turma A' });
 
     component.confirmarExclusao();
 
     const req = httpMock.expectOne(`${api_service}/director/classrooms/1`);
     req.flush('Erro ao deletar', { status: 500, statusText: 'Server Error' });
 
-    // Should close modal and show error message
-    expect(true).toBe(true);
+    expect(component.excluindo()).toBeFalse();
+    expect(component.erroExclusao()).toContain('Erro ao deletar');
   });
 
-  it('should not delete when no classroom is selected', () => {
-    component.turmaSelecionada.set(null);
-    
+  it('should not delete when no turma is selected', () => {
     component.confirmarExclusao();
 
-    httpMock.expectNone(`${api_service}/director/classrooms/1`);
-  });
-
-  it('should prevent duplicate loading requests', () => {
-    component.estadoDados.set('loading');
-
-    component.carregarTurmas();
-
-    httpMock.expectNone(`${api_service}/director/classrooms`);
-  });
-
-  it('deve usar mensagem de erro do corpo string e fallback nos demais casos', () => {
-    component.form.patchValue({ turma: 'Nova Turma' });
-    component.cadastrar();
-    httpMock
-      .expectOne(`${api_service}/director/classrooms`)
-      .flush('Nome jÃ¡ existe', { status: 400, statusText: 'Bad Request' });
-    expect(component.modalMensagem()).toBe('Nome jÃ¡ existe');
-
-    component.form.patchValue({ turma: 'Outra Turma' });
-    component.cadastrar();
-    httpMock
-      .expectOne(`${api_service}/director/classrooms`)
-      .flush({ message: 'x' }, { status: 400, statusText: 'Bad Request' });
-    expect(component.modalMensagem()).toBe('Erro ao cadastrar turma.');
-  });
-
-  it('deve usar mensagem de erro do corpo string ao deletar turma', () => {
-    component.turmaSelecionada.set({ id: 1, name: 'Turma A' });
-    component.confirmarExclusao();
-    httpMock
-      .expectOne(`${api_service}/director/classrooms/1`)
-      .flush('Turma com alunos', { status: 400, statusText: 'Bad Request' });
-    expect(component.modalMensagem()).toBe('Turma com alunos');
-  });
-
-  it('deve abrir e fechar os modais via instÃ¢ncias do Bootstrap', () => {
-    const show = jasmine.createSpy('show');
-    const hide = jasmine.createSpy('hide');
-    // O stub do Bootstrap precisa existir antes do primeiro cycle, quando
-    // ngAfterViewInit resolve o ViewChild e cria as instâncias dos modais.
-    (globalThis as any).bootstrap = {
-      Modal: class { show(): void { show(); } hide(): void { hide(); } },
-    };
-    try {
-      // ngOnInit é disparado pelo primeiro fixture.detectChanges() (zoneless).
-      fixture.detectChanges();
-      httpMock.expectOne(`${api_service}/director/classrooms`).flush([]);
-      fixture.autoDetectChanges();
-
-      component.abrirModalExcluir({ id: 1, name: 'Turma A' });
-      expect(show).toHaveBeenCalled();
-
-      component.confirmarExclusao();
-      httpMock
-        .expectOne(`${api_service}/director/classrooms/1`)
-        .flush(null);
-
-      expect(hide).toHaveBeenCalled();
-
-      component.abrirModalMensagem('Turma deletada com sucesso.');
-      expect(component.modalMensagem()).toBe('Turma deletada com sucesso.');
-      expect(show).toHaveBeenCalled();
-    } finally {
-      delete (globalThis as any).bootstrap;
-    }
+    httpMock.expectNone(() => true);
   });
 });

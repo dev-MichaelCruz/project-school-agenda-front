@@ -1,4 +1,4 @@
-import { Component, DestroyRef, OnInit, inject, signal, ViewChild, ElementRef } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal, ViewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timeout, TimeoutError } from 'rxjs';
 
@@ -11,17 +11,13 @@ import { matchesSearch } from '../../../utils/search';
 import { FamilyService } from '../../../services/family/family.service';
 
 import { FamilyResponseDTO } from '../../../models/family.dto';
-import { AccessibleModal } from '../../../directives/accessible-modal';
+import { ConfirmModal } from '../../../components/modal/confirm-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
-import {
-  BootstrapModalLike,
-  createBootstrapModal,
-} from '../../../utils/bootstrap-modal';
 
 @Component({
   selector: 'app-deletar-familia',
   standalone: true,
-  imports: [CommonModule, ListToolbar, DataFeedback, AccessibleModal],
+  imports: [CommonModule, ListToolbar, DataFeedback, ConfirmModal],
   templateUrl: './deletar-familia.html',
   styleUrl: './deletar-familia.scss',
 })
@@ -46,10 +42,11 @@ export class DeletarFamilia implements OnInit {
   toastMensagem = '';
   erroExclusao = signal('');
 
-  @ViewChild('modalDeleteFamilia')
-  private modalElement!: ElementRef<HTMLElement>;
+  /** Bloqueia exclusões duplicadas enquanto a requisição está pendente. */
+  readonly excluindo = signal(false);
 
-  private modalInstance: BootstrapModalLike | null = null;
+  @ViewChild('confirmModal', { static: true })
+  readonly confirmModal?: ConfirmModal;
 
   fecharMensagem(): void {
     this.toastVisivel = false;
@@ -83,38 +80,39 @@ export class DeletarFamilia implements OnInit {
   abrirModal(familia: FamilyResponseDTO): void {
     this.erroExclusao.set('');
     this.familiaSelecionada = familia;
-
-    if (!this.modalElement?.nativeElement) return;
-
-    this.modalInstance ??= createBootstrapModal(this.modalElement.nativeElement);
-
-    this.modalInstance?.show();
+    this.confirmModal?.open();
   }
 
   confirmarDelete(): void {
-    if (!this.familiaSelecionada) return;
+    if (!this.familiaSelecionada || this.excluindo()) return;
+
+    this.excluindo.set(true);
 
     const nome = this.familiaSelecionada.name;
 
     const responsibleId = this.familiaSelecionada.responsibleId;
 
-    this.familyService.remove(responsibleId).subscribe({
-      next: () => {
-        // O signal do service já sincroniza a lista localmente via tap.
+    this.familyService
+      .remove(responsibleId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.excluindo.set(false);
 
-        if (this.modalInstance) {
-          this.modalInstance.hide();
-        }
+          // O signal do service já sincroniza a lista localmente via tap.
+          this.confirmModal?.close();
 
-        this.toastMensagem = `${nome} foi deletada com sucesso`;
+          this.toastMensagem = `${nome} foi deletada com sucesso`;
 
-        this.toastVisivel = true;
+          this.toastVisivel = true;
 
-      },
+          focusMainHeading();
+        },
 
-      error: () => {
-        this.erroExclusao.set('Não foi possível excluir a família. Tente novamente.');
-      },
-    });
+        error: () => {
+          this.excluindo.set(false);
+          this.erroExclusao.set('Não foi possível excluir a família. Tente novamente.');
+        },
+      });
   }
 }

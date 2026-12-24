@@ -109,7 +109,7 @@ describe('App', () => {
     await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
     fixture.detectChanges();
 
-    expect(document.title).toBe('Agenda Virtual Escola Municipal Juriti ');
+    expect(document.title).toBe('Agenda Virtual Escola Municipal Juriti');
   });
 
   it('should focus the main heading after the second navigation', async () => {

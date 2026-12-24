@@ -6,12 +6,11 @@ import {
   inject,
   signal,
   ViewChild,
-  ElementRef,
-  AfterViewInit,
 } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Subject, switchMap } from 'rxjs';
 import { ListToolbar } from '../../../components/list-toolbar/list-toolbar';
 import { matchesSearch } from '../../../utils/search';
 
@@ -30,12 +29,8 @@ import { ClassroomsService } from '../../../services/classrooms/classrooms.servi
 import { Note } from '../../../models/notes.dto';
 import { Classroom } from '../../../models/classrooms.dto';
 import { SelectableAluno } from '../../../models/selectable';
-import { AccessibleModal } from '../../../directives/accessible-modal';
+import { StatusModal } from '../../../components/modal/status-modal';
 import { focusMainHeading } from '../../../utils/focus-management';
-import {
-  BootstrapModalLike,
-  createBootstrapModal,
-} from '../../../utils/bootstrap-modal';
 
 @Component({
   selector: 'app-visualizar-anotacoes',
@@ -47,12 +42,12 @@ import {
     SelecionarAlunoComponent,
     SelecionarTurmaComponent,
     ListToolbar,
-    AccessibleModal,
+    StatusModal,
   ],
   styleUrls: ['./visualizar-anotacoes.component.scss'],
   templateUrl: './visualizar-anotacoes.component.html',
 })
-export class VisualizarAnotacoesComponent implements AfterViewInit {
+export class VisualizarAnotacoesComponent {
 
   private readonly auth = inject(AuthService);
   private readonly notesService = inject(NotesService);
@@ -72,10 +67,19 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
   turmaSelecionada = signal<Classroom | null>(null);
   alunoSelecionado = signal<SelectableAluno | null>(null);
 
-  anotacoes = signal<Note[]>([]);
-  anotacoesPais = signal<Note[]>([]);
   busca = signal('');
-  private atualizacao = signal(0);
+
+  /**
+   * Derivadas do signal do service (única fonte da verdade):
+   * separa as anotações entre enviadas por responsáveis e por professores.
+   */
+  anotacoes = computed(() =>
+    this.notesService.notes().filter((nota) => nota.authorRole === roleEnum.RESPONSIBLE)
+  );
+
+  anotacoesPais = computed(() =>
+    this.notesService.notes().filter((nota) => nota.authorRole === roleEnum.TEACHER)
+  );
 
   anotacoesFiltradas = computed(() => this.filtrarAnotacoes(this.anotacoes()));
   anotacoesProfessoresFiltradas = computed(() => this.filtrarAnotacoes(this.anotacoesPais()));
@@ -88,27 +92,26 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
   selecionadaId = signal<number | null>(null);
 
-  @ViewChild('statusModal') private modalElement?: ElementRef<HTMLElement>;
+  @ViewChild('statusModal', { static: true })
+  readonly statusModal?: StatusModal;
 
-  private modalInstance: BootstrapModalLike | null = null;
+  /**
+   * Dispara o carregamento de anotações. O switchMap cancela requisições
+   * obsoletas quando o aluno muda ou a lista é recarregada rapidamente.
+   */
+  private readonly carregarAnotacoes$ = new Subject<number>();
 
-  modalTitulo = signal('');
-  modalMensagem = signal('');
+  /** Subject para recarga manual (toolbar). */
+  private readonly recarregar$ = new Subject<void>();
 
-  ngAfterViewInit(): void {
-    this.modalInstance = createBootstrapModal(this.modalElement?.nativeElement ?? null);
-  }
+  /** Dispara o carregamento de anotações de um aluno. */
+  private readonly carregarPorAluno$ = new Subject<number>();
 
-  abrirModal(titulo: string, mensagem: string): void {
-    this.modalTitulo.set(titulo);
-    this.modalMensagem.set(mensagem);
+  /** Subject de carregamento de alunos por turma — cancela requisições obsoletas. */
+  private readonly carregarAlunos$ = new Subject<number>();
 
-    this.modalInstance?.show();
-  }
-
-  fecharModal(): void {
-    this.modalInstance?.hide();
-  }
+  /** Subject de recarga de turmas — cada emissão cancela a anterior. */
+  private readonly atualizacaoTurmas$ = new Subject<void>();
 
   constructor() {
 
@@ -137,31 +140,40 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
       }
     });
 
-    effect(() => {
-
-      const aluno = this.alunoSelecionado();
-      if (!aluno) return;
-
-      // O contador de atualização força uma recarga manual sob demanda.
-      this.atualizacao();
-
-      this.notesService
-        .list(aluno.id)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: (notas) => this.classificarAnotacoes(notas),
-          error: () => this.abrirModal('Erro', 'Não foi possível carregar as anotações.'),
-        });
+    this.carregarPorAluno$.pipe(
+      switchMap((alunoId) => this.notesService.list(alunoId)),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: () => {
+        // O signal do service já foi atualizado; aqui só navega.
+        this.etapa.set('lista');
+        focusMainHeading();
+      },
+      error: () => this.abrirModal('Erro', 'Não foi possível carregar as anotações.'),
     });
-  }
 
-  /** Separa as anotações entre as enviadas por responsáveis e por professores. */
-  private classificarAnotacoes(notas: Note[]): void {
-    this.anotacoes.set(notas.filter((nota) => nota.authorRole === roleEnum.RESPONSIBLE));
-    this.anotacoesPais.set(notas.filter((nota) => nota.authorRole === roleEnum.TEACHER));
+    this.recarregar$.pipe(
+      switchMap(() => {
+        const aluno = this.alunoSelecionado();
+        return aluno ? this.notesService.list(aluno.id) : [];
+      }),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      error: () => this.abrirModal('Erro', 'Não foi possível atualizar as anotações.'),
+    });
 
-    this.etapa.set('lista');
-    focusMainHeading();
+    // Carregamento de alunos por turma (professor), cancelando obsoletas.
+    this.carregarAlunos$.pipe(
+      switchMap((turmaId) => this.studentsService.getByClassroom(turmaId)),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: () => {
+        // O signal do service (alunos) já foi atualizado; aqui só navega.
+        this.etapa.set('aluno');
+        focusMainHeading();
+      },
+      error: () => this.abrirModal('Erro', 'Não foi possível carregar os alunos da turma.'),
+    });
   }
 
   anotacaoSelecionada = computed(() => {
@@ -170,10 +182,7 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
     if (!id) return null;
 
-    return [
-      ...this.anotacoes(),
-      ...this.anotacoesPais(),
-    ].find((item) => item.id === id) ?? null;
+    return this.notesService.notes().find((item) => item.id === id) ?? null;
 
   });
 
@@ -183,47 +192,48 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
     this.alunoSelecionado.set(null);
     this.busca.set('');
 
-    this.studentsService
-      .getByClassroom(turma.id)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => {
-          // O signal do service (alunos) já foi atualizado; aqui só navega.
-          this.etapa.set('aluno');
-          focusMainHeading();
-        },
-        error: () => this.abrirModal('Erro', 'Não foi possível carregar os alunos da turma.'),
-      });
+    // switchMap: uma nova seleção cancela a requisição obsoleta anterior.
+    this.carregarAlunos$.next(turma.id);
   }
 
   selecionarAluno(aluno: SelectableAluno): void {
     this.busca.set('');
     this.selecionadaId.set(null);
     this.alunoSelecionado.set(aluno);
+    this.carregarPorAluno$.next(aluno.id);
   }
 
   atualizarTurmas(): void {
-    this.classroomsService
-      .myClassrooms()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: () => this.abrirModal('Erro', 'Não foi possível atualizar as turmas.'),
-      });
+    // switchMap: recarregamentos rápidos cancelam a requisição anterior.
+    this.atualizacaoTurmas$.pipe(
+      switchMap(() => this.classroomsService.myClassrooms()),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      error: () => this.abrirModal('Erro', 'Não foi possível atualizar as turmas.'),
+    });
   }
 
   atualizarAlunos(): void {
     const turma = this.turmaSelecionada();
-    const request = this.role() === roleEnum.RESPONSIBLE
-      ? this.studentsService.myStudents()
-      : turma ? this.studentsService.getByClassroom(turma.id) : null;
+    const role = this.role();
 
-    request?.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      error: () => this.abrirModal('Erro', 'Não foi possível atualizar os alunos.'),
-    });
+    if (role === roleEnum.RESPONSIBLE) {
+      this.studentsService
+        .myStudents()
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          error: () => this.abrirModal('Erro', 'Não foi possível atualizar os alunos.'),
+        });
+      return;
+    }
+
+    if (!turma) return;
+
+    this.carregarAlunos$.next(turma.id);
   }
 
   atualizarAnotacoes(): void {
-    this.atualizacao.update((value) => value + 1);
+    this.recarregar$.next();
   }
 
   voltarAluno(): void {
@@ -284,21 +294,9 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
 
         next: () => {
 
-          this.anotacoes.update((lista) =>
-            lista.map((item) =>
-              item.id === nota.id
-                ? { ...item, lida: true }
-                : item
-            )
-          );
-
-          this.anotacoesPais.update((lista) =>
-            lista.map((item) =>
-              item.id === nota.id
-                ? { ...item, lida: true }
-                : item
-            )
-          );
+          // Recarrega do service — o signal compartilhado é a única fonte
+          // da verdade, sem cópias locais para sincronizar.
+          this.recarregarPorAlunoAtual();
 
           this.abrirModal(
             'Sucesso',
@@ -315,5 +313,14 @@ export class VisualizarAnotacoesComponent implements AfterViewInit {
         },
 
       });
+  }
+
+  private recarregarPorAlunoAtual(): void {
+    const aluno = this.alunoSelecionado();
+    if (aluno) this.carregarPorAluno$.next(aluno.id);
+  }
+
+  abrirModal(titulo: string, mensagem: string): void {
+    this.statusModal?.open(titulo, mensagem);
   }
 }

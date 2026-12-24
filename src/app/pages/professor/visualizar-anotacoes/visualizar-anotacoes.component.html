@@ -93,23 +93,4 @@
   }
 </div>
 
-<div #statusModal appAccessibleModal class="modal fade" tabindex="-1" aria-hidden="true" aria-labelledby="view-note-message-title" aria-describedby="view-note-message-description">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 class="modal-title fs-5" id="view-note-message-title">{{ modalTitulo() }}</h2>
-        <button type="button" class="btn-close" aria-label="Fechar aviso"
-          (click)="fecharModal()"></button>
-      </div>
-
-      <div class="modal-body" id="view-note-message-description">
-        <p>{{ modalMensagem() }}</p>
-      </div>
-
-      <div class="modal-footer">
-        <button type="button" class="btn btn-primary"
-          (click)="fecharModal()">OK</button>
-      </div>
-    </div>
-  </div>
-</div>
+<app-status-modal #statusModal />
