@@ -1,15 +1,16 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Router, UrlTree } from '@angular/router';
+import { ActivatedRouteSnapshot, Router, RouterStateSnapshot, UrlTree } from '@angular/router';
 import { guestGuard } from './guest.guard';
 import { AuthService } from '../services/auth.service';
 import { roleEnum } from '../types/role';
 
 describe('guestGuard', () => {
-  let sessionSpy: { token: string; role: (typeof roleEnum)[keyof typeof roleEnum] } | null;
-  let authSpy: { session: () => typeof sessionSpy };
+  type Session = { token: string; role: (typeof roleEnum)[keyof typeof roleEnum] } | null;
+  let sessionSpy: Session;
+  let authSpy: { session: () => Session };
   let createUrlTreeSpy: jasmine.Spy;
-  let routerSpy: { createUrlTree: typeof createUrlTreeSpy };
+  let routerSpy: { createUrlTree: jasmine.Spy };
 
   beforeEach(() => {
     sessionSpy = null;
@@ -17,7 +18,7 @@ describe('guestGuard', () => {
     createUrlTreeSpy = jasmine
       .createSpy('createUrlTree')
       .and.callFake((segments: string[]) => `/${segments.join('/')}` as unknown as UrlTree);
-    routerSpy = { createUrlTree: createUrlTreeSpy as any };
+    routerSpy = { createUrlTree: createUrlTreeSpy };
 
     TestBed.configureTestingModule({
       providers: [
@@ -29,7 +30,12 @@ describe('guestGuard', () => {
   });
 
   const runGuard = () =>
-    TestBed.runInInjectionContext(() => guestGuard(null as any, null as any));
+    TestBed.runInInjectionContext(() =>
+      guestGuard(
+        null as unknown as ActivatedRouteSnapshot,
+        null as unknown as RouterStateSnapshot,
+      ),
+    );
 
   it('should allow access when not logged in', () => {
     expect(runGuard()).toBeTrue();

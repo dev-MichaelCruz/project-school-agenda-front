@@ -93,6 +93,9 @@ export class StatusModal implements AfterViewInit, OnDestroy {
 
   private modalInstance: BootstrapModalLike | null = null;
 
+  /** Cancelamento de abertura agendada (se o componente for destruído). */
+  private cancelScheduledOpen?: () => void;
+
   private readonly destroyRef = inject(DestroyRef);
 
   ngAfterViewInit(): void {
@@ -115,7 +118,9 @@ export class StatusModal implements AfterViewInit, OnDestroy {
     this.title.set(title);
     this.message.set(message);
 
-    scheduleWhenModalsReady(() => {
+    // Cancela agendamento anterior pendente (evita show duplicado).
+    this.cancelScheduledOpen?.();
+    this.cancelScheduledOpen = scheduleWhenModalsReady(() => {
       this.visivel.set(true);
       this.modalInstance?.show();
     });
@@ -127,6 +132,9 @@ export class StatusModal implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    // Cancela abertura agendada se ainda não disparou.
+    this.cancelScheduledOpen?.();
+
     // Dispose da instância: remove backdrop e classes do body deste modal
     // sem afetar outros modais que possam estar abertos.
     this.modalInstance?.dispose();

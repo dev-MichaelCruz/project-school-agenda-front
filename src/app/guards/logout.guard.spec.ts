@@ -1,6 +1,6 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Router, UrlTree } from '@angular/router';
+import { ActivatedRouteSnapshot, Router, RouterStateSnapshot, UrlTree } from '@angular/router';
 import { logoutGuard } from './logout.guard';
 import { AuthService } from '../services/auth.service';
 
@@ -17,14 +17,19 @@ describe('logoutGuard', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: AuthService, useValue: authSpy },
-        { provide: Router, useValue: { createUrlTree: createUrlTreeSpy as any } },
+        { provide: Router, useValue: { createUrlTree: createUrlTreeSpy } },
         provideZonelessChangeDetection(),
       ],
     });
   });
 
   const runGuard = () =>
-    TestBed.runInInjectionContext(() => logoutGuard(null as any, null as any));
+    TestBed.runInInjectionContext(() =>
+      logoutGuard(
+        null as unknown as ActivatedRouteSnapshot,
+        null as unknown as RouterStateSnapshot,
+      ),
+    );
 
   it('should logout and redirect to login via UrlTree', () => {
     const result = runGuard();

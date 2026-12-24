@@ -65,22 +65,34 @@ export function beginModalClosing(): void {
 }
 
 /**
+ * Função de cancelamento sem efeito (no-op) — usada quando não há nada
+ * para cancelar (ação já disparada ou imediata).
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-function -- no-op intencional: não há nada a cancelar quando a ação já disparou.
+const noop = (): void => {};
+
+/**
  * Agenda `action` respeitando a fila de fechamento. Se nenhum modal está
  * fechando, executa imediatamente (comportamento síncrono preservado); caso
  * contrário, dispara após o `hidden.bs.modal` do modal em fechamento ou,
  * em último caso, no timeout de segurança do serial.
+ *
+ * Retorna uma função de cancelamento: se o componente for destruído antes
+ * de a ação disparar, o callback é descartado (evita show() em elemento
+ * removido do DOM).
  */
-export function scheduleWhenModalsReady(action: () => void): void {
+export function scheduleWhenModalsReady(action: () => void): () => void {
   if (!closingSerial.pending) {
     // Nenhum fechamento em andamento: executa já, mantendo o contrato
     // síncrono (o caller conta com show() imediato).
     action();
-    return;
+    return noop;
   }
 
   let fired = false;
+  let cancelled = false;
   const run = (): void => {
-    if (fired) return;
+    if (fired || cancelled) return;
     fired = true;
     document.removeEventListener('hidden.bs.modal', onHidden);
     clearTimeout(safety);
@@ -94,28 +106,31 @@ export function scheduleWhenModalsReady(action: () => void): void {
   const safety = setTimeout(run, 350);
 
   document.addEventListener('hidden.bs.modal', onHidden, { once: true });
+
+  return () => {
+    if (fired) return;
+    cancelled = true;
+    document.removeEventListener('hidden.bs.modal', onHidden);
+    clearTimeout(safety);
+  };
 }
 
 /**
- * Converte o evento `hidden.bs.modal` em um Observable para o componente
- * orquestrar show/hide sem sobrescrever listeners de outros handlers.
+ * Converte eventos `hidden.bs.modal` do elemento em um Observable para o
+ * componente orquestrar show/hide sem sobrescrever listeners de outros
+ * handlers.
  *
- * Também observa a limpeza de body no `dispose` do componente: nesse caso
- * apenas limpa backdrop/classes órfãs e completa o Observable — SEM emitir
- * `next`. Emitir aqui faria o serial de fechamento marcar "pendente" sempre
- * que um componente com modal é destruído (ex.: entre testes), adiando o
- * show() do próximo modal sem que houver animação de fechamento real.
+ * O `disposed` completa o Observable SEM tocar em `document.body` nem em
+ * backdrops globais: a limpeza do body é responsabilidade exclusiva do
+ * `dispose()` da instância do modal (Bootstrap), que remove apenas os
+ * recursos do próprio modal. Uma limpeza indiscriminada apagaria o estado
+ * de outros modais abertos (backdrop, classe modal-open) — inclusive em
+ * testes que criam e destroem componentes no mesmo ciclo.
  */
 export function modalHiddenEvents(element: HTMLElement): Observable<void> {
   return new Observable<void>((subscriber) => {
     const hidden = (): void => subscriber.next();
-    const destroyed = (): void => {
-      document.body.classList.remove('modal-open');
-      document
-        .querySelectorAll<HTMLElement>('.modal-backdrop')
-        .forEach((backdrop) => backdrop.remove());
-      subscriber.complete();
-    };
+    const destroyed = (): void => subscriber.complete();
 
     element.addEventListener('hidden.bs.modal', hidden);
     element.addEventListener('disposed', destroyed);

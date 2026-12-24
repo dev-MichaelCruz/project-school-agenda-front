@@ -7,7 +7,7 @@ import { authInterceptor } from './auth-interceptor';
 import { api_service } from '../services/base-url';
 
 describe('authInterceptor', () => {
-  let forwarded: HttpRequest<any> | null;
+  let forwarded: HttpRequest<unknown> | null;
 
   const next: HttpHandlerFn = (req) => {
     forwarded = req;

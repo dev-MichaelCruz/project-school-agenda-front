@@ -45,7 +45,7 @@ describe('errorInterceptor', () => {
         (event) => (body = event),
       );
     });
-    expect((body as any).body).toEqual({ ok: true });
+    expect((body as HttpResponse<unknown>).body).toEqual({ ok: true });
   });
 
   it('should log and rethrow HttpErrorResponse', () => {

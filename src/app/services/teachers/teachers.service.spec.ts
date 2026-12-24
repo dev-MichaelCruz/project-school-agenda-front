@@ -83,12 +83,13 @@ describe('TeachersService', () => {
 
     it('atualiza o cache removendo apenas o professor deletado', () => {
       service.list().subscribe();
+      const professores = [
+        { teacherId: 1, name: 'Prof A', email: 'a@test.com', userId: 1, classrooms: [] },
+        { teacherId: 2, name: 'Prof B', email: 'b@test.com', userId: 2, classrooms: [] },
+      ];
       httpMock
         .expectOne(`${api_service}/director/teachers`)
-        .flush([
-          { teacherId: 1, name: 'Prof A' },
-          { teacherId: 2, name: 'Prof B' },
-        ] as any);
+        .flush(professores);
 
       service.remove(1).subscribe();
       httpMock.expectOne(`${api_service}/director/teachers/1`).flush(null);

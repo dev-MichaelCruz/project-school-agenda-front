@@ -27,7 +27,13 @@ export class StudentsService {
     );
   }
 
-  /** Alunos vinculados a uma turma, buscados pelo id da turma. */
+  /**
+   * Alunos vinculados a uma turma, buscados pelo id da turma.
+   *
+   * O consumidor é responsável por descartar respostas obsoletas
+   * (switchMap/guard de seleção) para que dados de uma turma anterior
+   * nunca sobrescrevam o cache da seleção atual.
+   */
   getByClassroom(classroomId: number): Observable<Student[]> {
     const originToken = currentSessionToken();
     return this.http

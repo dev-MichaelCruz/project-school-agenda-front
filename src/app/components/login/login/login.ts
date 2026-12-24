@@ -1,8 +1,10 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, DestroyRef } from '@angular/core';
 
 import { CommonModule } from '@angular/common';
 
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { Router } from '@angular/router';
 import { AuthService } from '../../../services/auth.service';
@@ -21,6 +23,7 @@ export class Login {
   private fb = inject(FormBuilder);
   private router = inject(Router);
   private auth = inject(AuthService);
+  private readonly destroyRef = inject(DestroyRef);
 
   error = signal('');
   passwordVisible = signal(false);
@@ -43,15 +46,17 @@ export class Login {
 
     const { email, password } = this.form.getRawValue();
 
-    this.auth.login(email, password).subscribe({
-      next: (session) => {
-        this.enviando.set(false);
-        this.router.navigate([homeRouteForRole(session.role)]);
-      },
-      error: () => {
-        this.enviando.set(false);
-        this.error.set('Email ou senha inválidos');
-      },
-    });
+    this.auth.login(email, password)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (session) => {
+          this.enviando.set(false);
+          this.router.navigate([homeRouteForRole(session.role)]);
+        },
+        error: () => {
+          this.enviando.set(false);
+          this.error.set('Email ou senha inválidos');
+        },
+      });
   }
 }

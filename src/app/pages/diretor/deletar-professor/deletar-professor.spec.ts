@@ -160,13 +160,13 @@ describe('DeletarProfessor', () => {
     const hide = jasmine.createSpy('hide');
     // O stub do Bootstrap precisa existir antes do primeiro cycle, quando
     // ngAfterViewInit resolve o ViewChild e cria a instância do modal.
-    (globalThis as any).bootstrap = {
+    (globalThis as { bootstrap?: unknown }).bootstrap = {
       Modal: class {
         show(): void { show(); }
         hide(): void { hide(); }
-        dispose(): void {}
-        on(): void {}
-        off(): void {}
+        dispose(): void { /* no-op no stub */ }
+        on(): void { /* no-op no stub */ }
+        off(): void { /* no-op no stub */ }
       },
     };
     try {
@@ -188,7 +188,7 @@ describe('DeletarProfessor', () => {
       expect(hide).toHaveBeenCalled();
       expect(component.toastVisivel).toBe(true);
     } finally {
-      delete (globalThis as any).bootstrap;
+      delete (globalThis as { bootstrap?: unknown }).bootstrap;
     }
   });
 });

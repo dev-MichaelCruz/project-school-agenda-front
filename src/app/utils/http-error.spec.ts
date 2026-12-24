@@ -71,8 +71,27 @@ describe('extractErrorMessage', () => {
     expect(extractErrorMessage({ error: { message: 'Falha' } }, fallback)).toBe('Falha');
   });
 
-  it('usa o fallback para string sem campo error', () => {
-    expect(extractErrorMessage('algo', fallback)).toBe(fallback);
+  it('aceita string direta não vazia como mensagem (contrato documentado)', () => {
+    expect(extractErrorMessage('Falha de validação', fallback)).toBe('Falha de validação');
+  });
+
+  it('usa o fallback para string vazia ou com apenas espaços', () => {
+    expect(extractErrorMessage('', fallback)).toBe(fallback);
+    expect(extractErrorMessage('   ', fallback)).toBe(fallback);
+  });
+
+  it('usa o fallback para Error nativo genérico (Network Error)', () => {
+    expect(extractErrorMessage(new Error('Network Error'), fallback)).toBe(fallback);
+  });
+
+  it('usa a mensagem de Error nativo específico', () => {
+    expect(extractErrorMessage(new Error('Sessão expirada'), fallback)).toBe('Sessão expirada');
+  });
+
+  it('usa o fallback para valores desconhecidos (number, array, boolean)', () => {
+    expect(extractErrorMessage(42, fallback)).toBe(fallback);
+    expect(extractErrorMessage([1, 2], fallback)).toBe(fallback);
+    expect(extractErrorMessage(true, fallback)).toBe(fallback);
   });
 
   it('message em branco não conta como mensagem', () => {

@@ -151,13 +151,16 @@ describe('AdicionarAnotacoes', () => {
     component.voltarTurma();
     expect(component.etapa()).toBe('turma');
 
-    // Resposta tardia chega. A etapa pode até avançar para 'aluno' (a
-    // carga foi bem-sucedida), mas o usuário pode simplesmente selecionar
-    // outra turma e o fluxo recomeça do zero: alunoSelecionado é limpo.
+    // Resposta tardia chega após o voltar. O guard de geração (que foi
+    // incrementado em voltarTurma) descarta a resposta: a etapa NÃO avança
+    // e o estado dos alunos não é aplicado com dados de seleção antiga.
     httpMock.expectOne(`${api_service}/classrooms/3/students`)
       .flush({ students: [{ id: 8, name: 'Aluno C' }] });
     fixture.detectChanges();
 
+    expect(component.etapa()).toBe('turma');
+
+    // Novo fluxo completo a partir de uma seleção válida.
     component.selecionarTurma({ id: 4, name: 'Turma D' });
     expect(component.alunoSelecionado()).toBeNull();
 
@@ -166,7 +169,8 @@ describe('AdicionarAnotacoes', () => {
     fixture.detectChanges();
 
     expect(component.turmaSelecionada()).toEqual({ id: 4, name: 'Turma D' });
-    expect(component.alunos().length).toBe(1);
+    expect(component.etapa()).toBe('aluno');
+    expect(component.estadoAlunos()).toBe('loaded');
   });
 
 

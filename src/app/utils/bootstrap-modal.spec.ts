@@ -97,6 +97,26 @@ describe('bootstrap-modal', () => {
       scheduleWhenModalsReady(() => (executed = true));
       expect(executed).toBeTrue();
     });
+
+    it('cancelamento impede a ação de disparar após o componente ser destruído', () => {
+      jasmine.clock().install();
+      try {
+        beginModalClosing();
+
+        let executed = false;
+        const cancel = scheduleWhenModalsReady(() => (executed = true));
+
+        expect(executed).toBeFalse();
+        cancel();
+
+        // Mesmo com hidden e timeout de segurança, a ação cancelada não roda.
+        document.dispatchEvent(new Event('hidden.bs.modal'));
+        jasmine.clock().tick(400);
+        expect(executed).toBeFalse();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
   });
 
   describe('modalHiddenEvents', () => {
@@ -127,7 +147,10 @@ describe('bootstrap-modal', () => {
       expect(emissions).toBe(0);
     });
 
-    it('no dispose limpa body e completa sem emitir next', () => {
+    it('no dispose apenas completa sem emitir next nem tocar no body global', () => {
+      // Estado global "estranho" que NÃO deve ser limpo pelo dispose de um
+      // único modal: a limpeza indiscriminada apagaria o estado de outros
+      // modais abertos.
       document.body.classList.add('modal-open');
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
@@ -144,8 +167,32 @@ describe('bootstrap-modal', () => {
 
       expect(emissions).toBe(0);
       expect(completed).toBeTrue();
-      expect(document.body.classList.contains('modal-open')).toBeFalse();
-      expect(document.querySelectorAll('.modal-backdrop').length).toBe(0);
+      // Isolamento: o dispose de UM modal não limpa body/backdrops globais.
+      expect(document.body.classList.contains('modal-open')).toBeTrue();
+      expect(document.querySelectorAll('.modal-backdrop').length).toBe(1);
+
+      // Limpeza manual para não vazar para os próximos testes.
+      document.body.classList.remove('modal-open');
+      backdrop.remove();
+    });
+
+    it('sequência hide → hidden → show não emite extra nem interfere', () => {
+      // Simula a sequência de eventos de um ciclo de fechamento/abertura:
+      // o hidden do elemento emite, e um disposed posterior apenas completa.
+      let emissions = 0;
+      let completed = false;
+      modalHiddenEvents(element).subscribe({
+        next: () => emissions++,
+        complete: () => (completed = true),
+      });
+
+      element.dispatchEvent(new Event('hidden.bs.modal'));
+      expect(emissions).toBe(1);
+      expect(completed).toBeFalse();
+
+      dispatchModalDisposed(element);
+      expect(emissions).toBe(1);
+      expect(completed).toBeTrue();
     });
 
     it('para de observar após unsubscribe', () => {

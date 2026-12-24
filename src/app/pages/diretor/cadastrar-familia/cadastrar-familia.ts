@@ -10,6 +10,8 @@ import {
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
+import { catchError, of, timeout, TimeoutError } from 'rxjs';
+
 import { FamilyService } from '../../../services/family/family.service';
 import { ChildDTO, FamilyDTO } from '../../../models/family.dto';
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
@@ -17,6 +19,8 @@ import { ClassroomsService } from '../../../services/classrooms/classrooms.servi
 import { StatusModal } from '../../../components/modal/status-modal';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
+import { DataFeedback } from '../../../components/data-feedback/data-feedback';
+import { DATA_LOAD_TIMEOUT_MS, DataLoadState } from '../../../utils/data-load-state';
 import { focusElement } from '../../../utils/focus-management';
 import { extractErrorMessage } from '../../../utils/http-error';
 
@@ -37,6 +41,7 @@ interface ChildFormValue {
     StatusModal,
     AccessibleControl,
     AccessibleForm,
+    DataFeedback,
   ],
   templateUrl: './cadastrar-familia.html',
   styleUrl: './cadastrar-familia.scss',
@@ -53,6 +58,9 @@ export class CadastrarFamilia implements OnInit {
   /** Fonte única da verdade: o signal exposto pelo service. */
   readonly classrooms = this.classroomsService.classrooms;
 
+  /** Estado de carregamento das turmas para o DataFeedback. */
+  readonly estadoTurmas = signal<DataLoadState>('idle');
+
   /** Bloqueia submits duplicados enquanto a requisição está pendente. */
   readonly salvando = signal(false);
 
@@ -65,14 +73,30 @@ export class CadastrarFamilia implements OnInit {
   });
 
   ngOnInit(): void {
+    // Carregamento com estado visível (DataFeedback): loading → loaded/error/
+    // timeout. O modal de erro continua como canal de notificação.
+    this.estadoTurmas.set('loading');
     this.classroomsService
       .getAll()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: () => {
+      .pipe(
+        timeout(DATA_LOAD_TIMEOUT_MS),
+        catchError((err: unknown) => {
+          this.estadoTurmas.set(err instanceof TimeoutError ? 'timeout' : 'error');
           this.statusModal?.open('Erro', 'Não foi possível carregar as turmas.');
+          return of(null);
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        next: (result) => {
+          if (result !== null) this.estadoTurmas.set('loaded');
         },
       });
+  }
+
+  /** Retry manual do carregamento de turmas. */
+  recarregarTurmas(): void {
+    this.ngOnInit();
   }
 
   get children() {

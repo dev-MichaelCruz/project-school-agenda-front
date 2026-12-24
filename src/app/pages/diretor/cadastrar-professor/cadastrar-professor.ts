@@ -1,10 +1,19 @@
-﻿import { Component, OnInit, ViewChild, inject, DestroyRef, signal } from '@angular/core';
+﻿import {
+  Component,
+  OnInit,
+  ViewChild,
+  inject,
+  DestroyRef,
+  signal,
+} from '@angular/core';
 
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 
 import { CommonModule } from '@angular/common';
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
+import { catchError, of, timeout, TimeoutError } from 'rxjs';
 
 import { ClassroomsService } from '../../../services/classrooms/classrooms.service';
 
@@ -13,13 +22,15 @@ import { TeachersService } from '../../../services/teachers/teachers.service';
 import { StatusModal } from '../../../components/modal/status-modal';
 import { AccessibleControl } from '../../../directives/accessible-control';
 import { AccessibleForm } from '../../../directives/accessible-form';
+import { DataFeedback } from '../../../components/data-feedback/data-feedback';
+import { DATA_LOAD_TIMEOUT_MS, DataLoadState } from '../../../utils/data-load-state';
 import { focusElement } from '../../../utils/focus-management';
 import { extractErrorMessage } from '../../../utils/http-error';
 
 @Component({
   selector: 'app-cadastrar-professor',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, StatusModal, AccessibleControl, AccessibleForm],
+  imports: [CommonModule, ReactiveFormsModule, StatusModal, AccessibleControl, AccessibleForm, DataFeedback],
   templateUrl: './cadastrar-professor.html',
   styleUrl: './cadastrar-professor.scss',
 })
@@ -38,6 +49,9 @@ export class CadastrarProfessor implements OnInit {
   /** Fonte única da verdade: o signal exposto pelo service. */
   readonly availableClassrooms = this.classroomsService.classrooms;
 
+  /** Estado de carregamento das turmas para o DataFeedback. */
+  readonly estadoTurmas = signal<DataLoadState>('idle');
+
   /** Bloqueia submits duplicados enquanto a requisição está pendente. */
   readonly salvando = signal(false);
 
@@ -50,14 +64,30 @@ export class CadastrarProfessor implements OnInit {
   });
 
   ngOnInit(): void {
+    // Carregamento com estado visível (DataFeedback): loading → loaded/error/
+    // timeout. O modal de erro continua como canal de notificação.
+    this.estadoTurmas.set('loading');
     this.classroomsService
       .getAll()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: () => {
+      .pipe(
+        timeout(DATA_LOAD_TIMEOUT_MS),
+        catchError((err: unknown) => {
+          this.estadoTurmas.set(err instanceof TimeoutError ? 'timeout' : 'error');
           this.statusModal?.open('Erro', 'Não foi possível carregar as turmas.');
+          return of(null);
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        next: (result) => {
+          if (result !== null) this.estadoTurmas.set('loaded');
         },
       });
+  }
+
+  /** Retry manual do carregamento de turmas. */
+  recarregarTurmas(): void {
+    this.ngOnInit();
   }
 
   get classrooms() {

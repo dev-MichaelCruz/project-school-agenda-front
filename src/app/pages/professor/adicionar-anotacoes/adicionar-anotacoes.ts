@@ -10,7 +10,7 @@ import {
 import { CommonModule } from '@angular/common';
 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, switchMap, map, timeout, TimeoutError } from 'rxjs';
+import { Subject, switchMap, map, timeout, TimeoutError, catchError, EMPTY } from 'rxjs';
 
 import { SelecionarTurmaComponent } from './selecionar-turma/selecionar-turma.component';
 import { SelecionarAlunoComponent } from './selecionar-aluno/selecionar-aluno.component';
@@ -84,54 +84,75 @@ export class AdicionarAnotacoes {
   /**
    * Dispara o carregamento de alunos: seleção de turma (professor) ou
    * atualização manual (responsável). O switchMap garante que apenas a
-   * última requisição fique ativa — respostas obsoletas são descartadas.
+   * última requisição fique ativa.
    */
   private readonly carregarAlunos$ = new Subject<number | 'meus'>();
 
-  /** Evita reentrância enquanto a carga de turmas está pendente. */
-  private turmasCarregando = false;
+  /** Recarga de turmas — cada emissão cancela a anterior. */
+  private readonly atualizacaoTurmas$ = new Subject<void>();
+
+  /**
+   * Geração do fluxo de alunos: incrementada a cada emissão do
+   * `carregarAlunos$` e em `voltarTurma()`. Uma resposta só é aplicada se
+   * for a mais recente — impede que dados de seleção antiga avancem a etapa
+   * ou sobrescrevam o estado da seleção atual.
+   */
+  private geracaoAlunos = 0;
 
   constructor() {
     this.carregarAlunos$.pipe(
       switchMap((origem) => {
+        const geracao = ++this.geracaoAlunos;
         const carga$ =
           origem === 'meus'
             ? this.studentsService.myStudents()
             : this.studentsService.getByClassroom(origem);
 
-        // Propaga a origem junto com os alunos para o handler de next.
-        return carga$.pipe(timeout(DATA_LOAD_TIMEOUT_MS), map(() => origem));
+        // Erro/timeout tratados DENTRO do switchMap: o subject permanece
+        // vivo para retry e o estado é definido pelo fluxo único.
+        return carga$.pipe(
+          timeout(DATA_LOAD_TIMEOUT_MS),
+          map(() => ({ origem, geracao })),
+          catchError((err: unknown) => {
+            if (geracao !== this.geracaoAlunos) return EMPTY;
+            this.estadoAlunos.set(err instanceof TimeoutError ? 'timeout' : 'error');
+            this.abrirModal('Erro', 'Erro ao carregar alunos.');
+            return EMPTY;
+          }),
+        );
       }),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      next: (origem) => {
+      next: ({ origem, geracao }) => {
+        // Resposta obsoleta (usuário voltou ou fez nova seleção): descarta.
+        if (geracao !== this.geracaoAlunos) return;
+
+        this.estadoAlunos.set('loaded');
         // Após carregar os alunos de uma turma selecionada, avança para a
         // etapa de seleção de aluno (fluxo professor). Para 'meus', a etapa
         // já é 'aluno' desde o início (fluxo responsável).
-        this.estadoAlunos.set('loaded');
         if (origem !== 'meus' && this.role() === roleEnum.TEACHER) {
           this.etapa.set('aluno');
         }
       },
-      error: (err: unknown) => {
-        this.estadoAlunos.set(err instanceof TimeoutError ? 'timeout' : 'error');
-        this.abrirModal('Erro', 'Erro ao carregar alunos.');
-      },
     });
 
-    // switchMap: recarregamentos rápidos cancelam a requisição anterior.
+    // Recarga de turmas. Erro/timeout tratados dentro do switchMap.
     this.atualizacaoTurmas$.pipe(
-      switchMap(() => this.classroomsService.myClassrooms().pipe(timeout(DATA_LOAD_TIMEOUT_MS))),
+      switchMap(() =>
+        this.classroomsService.myClassrooms().pipe(
+          timeout(DATA_LOAD_TIMEOUT_MS),
+          catchError((err: unknown) => {
+            this.estadoTurmas.set(err instanceof TimeoutError ? 'timeout' : 'error');
+            this.abrirModal('Erro', 'Não foi possível atualizar as turmas.');
+            return EMPTY;
+          }),
+        ),
+      ),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: () => {
-        this.turmasCarregando = false;
         this.estadoTurmas.set('loaded');
-      },
-      error: (err: unknown) => {
-        this.turmasCarregando = false;
-        this.estadoTurmas.set(err instanceof TimeoutError ? 'timeout' : 'error');
-        this.abrirModal('Erro', 'Não foi possível atualizar as turmas.');
       },
     });
 
@@ -162,12 +183,8 @@ export class AdicionarAnotacoes {
     this.carregarAlunos$.next(turma.id);
   }
 
-  /** Subject de recarga de turmas — cada nova emissão cancela a anterior. */
-  private readonly atualizacaoTurmas$ = new Subject<void>();
-
   atualizarTurmas(): void {
-    if (this.turmasCarregando) return;
-    this.turmasCarregando = true;
+    // switchMap: recarregamentos rápidos cancelam a requisição anterior.
     this.estadoTurmas.set('loading');
     this.atualizacaoTurmas$.next();
   }
@@ -177,12 +194,14 @@ export class AdicionarAnotacoes {
     const role = this.role();
 
     if (role === roleEnum.RESPONSIBLE) {
+      this.estadoAlunos.set('loading');
       this.carregarAlunos$.next('meus');
       return;
     }
 
     if (!turma) return;
 
+    this.estadoAlunos.set('loading');
     this.carregarAlunos$.next(turma.id);
   }
 
@@ -194,6 +213,11 @@ export class AdicionarAnotacoes {
 
   voltarTurma(): void {
     if (this.role() === roleEnum.RESPONSIBLE) return;
+
+    // Invalida a geração do fluxo de alunos: respostas pendentes de uma
+    // seleção antiga não podem avançar a etapa nem aplicar estado. O
+    // subscription permanece viva para novas emissões (seleções futuras).
+    this.geracaoAlunos++;
     this.etapa.set('turma');
     focusMainHeading();
   }

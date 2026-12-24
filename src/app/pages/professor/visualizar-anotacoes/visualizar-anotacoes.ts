@@ -10,7 +10,7 @@ import {
 
 import { CommonModule } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, switchMap, map, timeout, TimeoutError } from 'rxjs';
+import { EMPTY, Subject, switchMap, map, timeout, TimeoutError, catchError } from 'rxjs';
 import { ListToolbar } from '../../../components/list-toolbar/list-toolbar';
 import { DataFeedback } from '../../../components/data-feedback/data-feedback';
 import { DATA_LOAD_TIMEOUT_MS, DataLoadState } from '../../../utils/data-load-state';
@@ -111,22 +111,32 @@ export class VisualizarAnotacoesComponent {
   readonly statusModal?: StatusModal;
 
   /**
-   * Dispara o carregamento de anotações. O switchMap cancela requisições
-   * obsoletas quando o aluno muda ou a lista é recarregada rapidamente.
+   * Fluxo único de carregamento de anotações: seleção de aluno e recarga
+   * manual (toolbar / pós-"marcar como lida") passam pelo mesmo Subject.
+   * O switchMap cancela a requisição anterior quando o aluno muda.
    */
-  private readonly carregarPorAluno$ = new Subject<number>();
+  private readonly carregarAnotacoes$ = new Subject<number>();
 
-  /** Subject para recarga manual (toolbar), reaproveitando o fluxo por aluno. */
-  private readonly recarregar$ = new Subject<void>();
-
-  /** Subject de carregamento de alunos por turma — cancela requisições obsoletas. */
+  /** Carregamento de alunos: turma (professor) ou próprios (responsável). */
   private readonly carregarAlunos$ = new Subject<number | 'meus'>();
 
-  /** Subject de recarga de turmas — cada emissão cancela a anterior. */
+  /** Recarga de turmas — cada emissão cancela a anterior. */
   private readonly atualizacaoTurmas$ = new Subject<void>();
 
-  /** Evita reentrância enquanto a carga de turmas está pendente. */
-  private turmasCarregando = false;
+  /**
+   * Sinaliza a navegação para a etapa 'lista' apenas quando o carregamento
+   * de anotações parte da seleção de um aluno. Recargas manuais (mesmo
+   * aluno) atualizam a lista sem re-navegar nem roubar o foco.
+   */
+  private navegarParaLista = false;
+
+  /**
+   * Geração do fluxo de alunos: incrementada a cada emissão do
+   * `carregarAlunos$` e em `voltarTurma()`. Uma resposta só é aplicada se
+   * a geração não mudou desde a emissão — impede que dados de uma seleção
+   * antiga avancem a etapa ou sobrescrevam o estado da seleção atual.
+   */
+  private geracaoAlunos = 0;
 
   constructor() {
 
@@ -139,6 +149,7 @@ export class VisualizarAnotacoesComponent {
       // RESPONSABLE
       if (role === roleEnum.RESPONSIBLE) {
         this.etapa.set('aluno');
+        this.estadoAlunos.set('loading');
 
         // Passa pelo Subject de alunos para ter tratamento de erro único.
         this.carregarAlunos$.next('meus');
@@ -150,80 +161,98 @@ export class VisualizarAnotacoesComponent {
       }
     });
 
-    this.carregarPorAluno$.pipe(
-      switchMap((alunoId) => this.notesService.list(alunoId).pipe(timeout(DATA_LOAD_TIMEOUT_MS))),
+    // Fluxo único de anotações. Erro/timeout são tratados DENTRO do
+    // switchMap: o estado é atualizado e o subject permanece vivo para
+    // novas emissões (retry após 500/timeout funciona normalmente).
+    this.carregarAnotacoes$.pipe(
+      switchMap((alunoId) => {
+        const navegando = this.navegarParaLista;
+        this.navegarParaLista = false;
+        return this.notesService.list(alunoId).pipe(
+          timeout(DATA_LOAD_TIMEOUT_MS),
+          catchError((err: unknown) => {
+            this.estadoAnotacoes.set(err instanceof TimeoutError ? 'timeout' : 'error');
+            this.abrirModal(
+              'Erro',
+              navegando
+                ? 'Não foi possível carregar as anotações.'
+                : 'Não foi possível atualizar as anotações.',
+            );
+            return EMPTY;
+          }),
+        );
+      }),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: () => {
         // O signal do service já foi atualizado; aqui só o estado da tela.
         this.estadoAnotacoes.set('loaded');
-        this.etapa.set('lista');
-        focusMainHeading();
-      },
-      error: (err: unknown) => {
-        this.estadoAnotacoes.set(err instanceof TimeoutError ? 'timeout' : 'error');
-        this.abrirModal('Erro', 'Não foi possível carregar as anotações.');
+        if (this.etapa() !== 'lista') {
+          this.etapa.set('lista');
+          focusMainHeading();
+        }
       },
     });
 
-    // Recarga manual: dispara o fluxo por aluno atual (com navegação e
-    // cancelamento de requisições obsoletas pelo switchMap).
-    this.recarregar$.pipe(
-      switchMap(() => {
-        const aluno = this.alunoSelecionado();
-        return aluno
-          ? this.notesService.list(aluno.id).pipe(timeout(DATA_LOAD_TIMEOUT_MS))
-          : [];
-      }),
-      takeUntilDestroyed(this.destroyRef),
-    ).subscribe({
-      error: (err: unknown) => {
-        this.estadoAnotacoes.set(err instanceof TimeoutError ? 'timeout' : 'error');
-        this.abrirModal('Erro', 'Não foi possível atualizar as anotações.');
-      },
-    });
-
-    // Carregamento de alunos: turma (professor) ou próprios (responsável).
+    // Carregamento de alunos. Erro/timeout tratados DENTRO do switchMap
+    // (o subject permanece vivo para retry). A geração é incrementada a
+    // cada emissão e em `voltarTurma()`: uma resposta só é aplicada se for
+    // a mais recente — dados de seleção antiga nunca avançam a etapa nem
+    // sobrescrevem o estado da seleção atual.
     this.carregarAlunos$.pipe(
       switchMap((origem) => {
+        const geracao = ++this.geracaoAlunos;
         const carga$ =
           origem === 'meus'
             ? this.studentsService.myStudents()
             : this.studentsService.getByClassroom(origem);
 
-        // Propaga a origem junto com os alunos para o handler de next.
-        return carga$.pipe(timeout(DATA_LOAD_TIMEOUT_MS), map(() => origem));
+        return carga$.pipe(
+          timeout(DATA_LOAD_TIMEOUT_MS),
+          map(() => ({ origem, geracao })),
+          catchError((err: unknown) => {
+            if (geracao !== this.geracaoAlunos) return EMPTY;
+            this.estadoAlunos.set(err instanceof TimeoutError ? 'timeout' : 'error');
+            this.abrirModal('Erro', 'Não foi possível carregar os alunos.');
+            return EMPTY;
+          }),
+        );
       }),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      next: (origem) => {
-        // O signal do service (alunos) já foi atualizado. Para professor,
-        // avança para a etapa de aluno após a carga concluir.
-        this.estadoAlunos.set('loaded');
-        if (origem !== 'meus' && this.role() === roleEnum.TEACHER) {
-          this.etapa.set('aluno');
-          focusMainHeading();
+      next: ({ origem, geracao }) => {
+        // Resposta obsoleta (usuário voltou ou fez nova seleção): descarta.
+        if (geracao !== this.geracaoAlunos) return;
+
+        // Responsável: a etapa já é 'aluno'; basta o estado.
+        if (origem === 'meus') {
+          this.estadoAlunos.set('loaded');
+          return;
         }
-      },
-      error: (err: unknown) => {
-        this.estadoAlunos.set(err instanceof TimeoutError ? 'timeout' : 'error');
-        this.abrirModal('Erro', 'Não foi possível carregar os alunos.');
+
+        // Professor: avança para a etapa de aluno e foca o título.
+        this.estadoAlunos.set('loaded');
+        this.etapa.set('aluno');
+        focusMainHeading();
       },
     });
 
-    // Recarga de turmas: subscription única; cada emissão cancela a anterior.
+    // Recarga de turmas. Erro/timeout tratados dentro do switchMap.
     this.atualizacaoTurmas$.pipe(
-      switchMap(() => this.classroomsService.myClassrooms().pipe(timeout(DATA_LOAD_TIMEOUT_MS))),
+      switchMap(() =>
+        this.classroomsService.myClassrooms().pipe(
+          timeout(DATA_LOAD_TIMEOUT_MS),
+          catchError((err: unknown) => {
+            this.estadoTurmas.set(err instanceof TimeoutError ? 'timeout' : 'error');
+            this.abrirModal('Erro', 'Não foi possível atualizar as turmas.');
+            return EMPTY;
+          }),
+        ),
+      ),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: () => {
-        this.turmasCarregando = false;
         this.estadoTurmas.set('loaded');
-      },
-      error: (err: unknown) => {
-        this.turmasCarregando = false;
-        this.estadoTurmas.set(err instanceof TimeoutError ? 'timeout' : 'error');
-        this.abrirModal('Erro', 'Não foi possível atualizar as turmas.');
       },
     });
   }
@@ -253,13 +282,13 @@ export class VisualizarAnotacoesComponent {
     this.selecionadaId.set(null);
     this.alunoSelecionado.set(aluno);
     this.estadoAnotacoes.set('loading');
-    this.carregarPorAluno$.next(aluno.id);
+    // Seleção simula a navegação para a etapa 'lista' ao concluir.
+    this.navegarParaLista = true;
+    this.carregarAnotacoes$.next(aluno.id);
   }
 
   atualizarTurmas(): void {
     // switchMap: recarregamentos rápidos cancelam a requisição anterior.
-    if (this.turmasCarregando) return;
-    this.turmasCarregando = true;
     this.estadoTurmas.set('loading');
     this.atualizacaoTurmas$.next();
   }
@@ -269,23 +298,34 @@ export class VisualizarAnotacoesComponent {
     const role = this.role();
 
     if (role === roleEnum.RESPONSIBLE) {
+      this.estadoAlunos.set('loading');
       this.carregarAlunos$.next('meus');
       return;
     }
 
     if (!turma) return;
 
+    this.estadoAlunos.set('loading');
     this.carregarAlunos$.next(turma.id);
   }
 
   atualizarAnotacoes(): void {
+    const aluno = this.alunoSelecionado();
+    if (!aluno) return;
+
+    // Recarga manual: mesmo fluxo da seleção, mas sem re-navegar. O estado
+    // 'loading' é definido dentro do switchMap — o fluxo completo
+    // (loading → loaded) é garantido pelo subscribe único.
     this.estadoAnotacoes.set('loading');
-    this.recarregar$.next();
+    this.carregarAnotacoes$.next(aluno.id);
   }
 
   voltarAluno(): void {
+    // Invalida qualquer carregamento de anotações pendente do aluno
+    // abandonado, impedindo avanço posterior de etapa.
     this.alunoSelecionado.set(null);
     this.selecionadaId.set(null);
+    this.navegarParaLista = false;
     this.etapa.set('aluno');
     focusMainHeading();
   }
@@ -296,6 +336,10 @@ export class VisualizarAnotacoesComponent {
       return;
     }
 
+    // Invalida a geração do fluxo de alunos: respostas pendentes de uma
+    // seleção antiga não podem avançar a etapa nem aplicar estado.
+    this.geracaoAlunos++;
+    this.navegarParaLista = false;
     this.etapa.set('turma');
     focusMainHeading();
   }
@@ -332,8 +376,9 @@ export class VisualizarAnotacoesComponent {
 
     const nota = this.anotacaoSelecionada();
 
-    // Guarda contra submit duplicado enquanto a requisição está pendente.
-    if (!nota || this.atualizandoLida()) return;
+    // Valida permissões (autor/role) e protege contra submit duplicado
+    // enquanto a requisição está pendente.
+    if (!nota || !this.podeMarcarComoLida() || this.atualizandoLida()) return;
 
     this.atualizandoLida.set(true);
 
@@ -371,7 +416,7 @@ export class VisualizarAnotacoesComponent {
 
   private recarregarPorAlunoAtual(): void {
     const aluno = this.alunoSelecionado();
-    if (aluno) this.carregarPorAluno$.next(aluno.id);
+    if (aluno) this.carregarAnotacoes$.next(aluno.id);
   }
 
   abrirModal(titulo: string, mensagem: string): void {

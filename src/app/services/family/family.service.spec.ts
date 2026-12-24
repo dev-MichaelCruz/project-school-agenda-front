@@ -82,12 +82,13 @@ describe('FamilyService', () => {
 
     it('atualiza o cache removendo apenas a família deleteada', () => {
       service.list().subscribe();
+      const familias = [
+        { responsibleId: 1, name: 'Família A', email: 'a@test.com', userId: 1, studentIds: [] },
+        { responsibleId: 2, name: 'Família B', email: 'b@test.com', userId: 2, studentIds: [] },
+      ];
       httpMock
         .expectOne(`${api_service}/director/families`)
-        .flush([
-          { responsibleId: 1, name: 'Família A' },
-          { responsibleId: 2, name: 'Família B' },
-        ] as any);
+        .flush(familias);
 
       service.remove(1).subscribe();
       httpMock.expectOne(`${api_service}/director/families/1`).flush(null);

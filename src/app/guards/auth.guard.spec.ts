@@ -6,10 +6,11 @@ import { AuthService } from '../services/auth.service';
 import { roleEnum } from '../types/role';
 
 describe('authGuard', () => {
-  let sessionSpy: { token: string; role: (typeof roleEnum)[keyof typeof roleEnum] } | null;
-  let authSpy: { session: () => typeof sessionSpy };
+  type Session = { token: string; role: (typeof roleEnum)[keyof typeof roleEnum] } | null;
+  let sessionSpy: Session;
+  let authSpy: { session: () => Session };
   let createUrlTreeSpy: jasmine.Spy;
-  let routerSpy: { createUrlTree: typeof createUrlTreeSpy };
+  let routerSpy: { createUrlTree: jasmine.Spy };
 
   beforeEach(() => {
     sessionSpy = { token: 'tok', role: roleEnum.DIRECTOR };
@@ -17,7 +18,7 @@ describe('authGuard', () => {
     createUrlTreeSpy = jasmine
       .createSpy('createUrlTree')
       .and.callFake((segments: string[]) => `/${segments.join('/')}` as unknown as UrlTree);
-    routerSpy = { createUrlTree: createUrlTreeSpy as any };
+    routerSpy = { createUrlTree: createUrlTreeSpy };
 
     TestBed.configureTestingModule({
       providers: [
@@ -30,7 +31,7 @@ describe('authGuard', () => {
 
   const runGuard = (data: Record<string, unknown> = {}) =>
     TestBed.runInInjectionContext(() =>
-      authGuard({ data } as ActivatedRouteSnapshot, null as any),
+      authGuard({ data } as ActivatedRouteSnapshot, null as unknown as Parameters<typeof authGuard>[1]),
     );
 
   it('redirects to login via UrlTree when there is no session', () => {

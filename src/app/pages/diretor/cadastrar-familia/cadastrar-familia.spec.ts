@@ -153,8 +153,20 @@ describe('CadastrarFamilia', () => {
       name: 'Maria',
       gender: 'F',
       birthDate: '2020-01-01',
-      classroomId: 7
     });
+
+    // Seleção da turma pelo DOM (select + change): exercita o fluxo real do
+    // formulário com [ngValue], em vez de pular direto para o patchValue.
+    // O SelectControlValueAccessor do Reactive Forms sincroniza o valor
+    // selecionado de volta para o control via evento `change`.
+    fixture.detectChanges();
+    const select = fixture.nativeElement.querySelector('#class0') as HTMLSelectElement;
+    const option = Array.from(select.options).find((o) => o.textContent?.trim() === 'Turma G')!;
+    option.selected = true;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    expect(component.children.at(0).get('classroomId')?.value).toBe(7);
 
     component.register();
 

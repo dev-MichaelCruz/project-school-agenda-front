@@ -296,4 +296,31 @@ describe('VisualizarAnotacoesComponent', () => {
     expect(component.alunos().length).toBe(1);
     expect(component.etapa()).toBe('aluno');
   });
+
+  it('deve descartar resposta obsoleta de anotações ao selecionar novo aluno', () => {
+    saveSession({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+    fixture.detectChanges();
+    httpMock.expectOne(`${api_service}/students/my/responsible`).flush([]);
+
+    // Seleciona o aluno A e dispara a requisição de anotações (pendente).
+    component.selecionarAluno({ id: 5, name: 'Aluno A' });
+    const reqA = httpMock.expectOne(`${api_service}/notes/student/5`);
+
+    // Sem responder, seleciona o aluno B: o switchMap cancela a inscrição
+    // da requisição obsoleta de A e dispara a nova.
+    component.selecionarAluno({ id: 6, name: 'Aluno B' });
+    const reqB = httpMock.expectOne(`${api_service}/notes/student/6`);
+    reqB.flush([notaDTO({ id: 2, content: 'Nota B', studentId: 6, studentName: 'Aluno B' })]);
+    fixture.detectChanges();
+
+    // A inscrição do switchMap foi cancelada: a requisição de A está marcada
+    // como cancelada e o estado reflete apenas a seleção de B.
+    expect(reqA.cancelled).toBeTrue();
+    expect(component.alunoSelecionado()?.id).toBe(6);
+    expect(component.etapa()).toBe('lista');
+    // A seleção de B resetou a seleção de nota do aluno A.
+    expect(component.selecionadaId()).toBeNull();
+    expect(component.anotacaoSelecionada()).toBeNull();
+  });
 });

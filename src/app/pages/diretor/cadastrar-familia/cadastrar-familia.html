@@ -97,6 +97,12 @@
     }
 
     <div formArrayName="children" class="mt-4">
+      <app-data-feedback
+        [state]="estadoTurmas()"
+        [emptyMessage]="classrooms().length === 0 ? 'Nenhuma turma cadastrada.' : 'Sem dados encontrados.'"
+        (retry)="recarregarTurmas()"
+      />
+
       @for (crianca of children.controls; track $index) {
       <fieldset class="child-row row mb-4" [formGroupName]="$index">
         <legend class="child-title">Criança {{ $index + 1 }}</legend>

@@ -25,6 +25,9 @@ export class AnotacoesViewComponent {
 
   lida = input(false);
 
+  /** Bloqueia o botão enquanto a marcação está pendente (evita duplo clique). */
+  atualizando = input(false);
+
   autor = input('');
 
   autorRole = input('');

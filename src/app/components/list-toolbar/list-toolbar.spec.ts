@@ -3,7 +3,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ListToolbar } from './list-toolbar';
 
 describe('ListToolbar', () => {
-  let fixture: ComponentFixture<any>;
+  let fixture: ComponentFixture<unknown>;
+  let host: { onQueryChange: jasmine.Spy; onRefresh: jasmine.Spy };
 
   const setup = (props: { label?: string; query?: string; loading?: boolean } = {}) => {
     @Component({
@@ -29,6 +30,7 @@ describe('ListToolbar', () => {
       providers: [provideZonelessChangeDetection()],
     });
     fixture = TestBed.createComponent(HostComponent);
+    host = fixture.componentInstance as unknown as typeof host;
     fixture.detectChanges();
     return fixture;
   };
@@ -57,7 +59,7 @@ describe('ListToolbar', () => {
     ) as HTMLInputElement;
     input.value = 'maria';
     input.dispatchEvent(new Event('input'));
-    expect((fixture.componentInstance as any).onQueryChange).toHaveBeenCalledWith('maria');
+    expect(host.onQueryChange).toHaveBeenCalledWith('maria');
   });
 
   it('should disable input and button when loading', () => {
@@ -73,6 +75,6 @@ describe('ListToolbar', () => {
       'button',
     ) as HTMLButtonElement;
     button.click();
-    expect((fixture.componentInstance as any).onRefresh).toHaveBeenCalled();
+    expect(host.onRefresh).toHaveBeenCalled();
   });
 });

@@ -123,6 +123,9 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
 
   private modalInstance: BootstrapModalLike | null = null;
 
+  /** Cancelamento de abertura agendada (se o componente for destruído). */
+  private cancelScheduledOpen?: () => void;
+
   private readonly destroyRef = inject(DestroyRef);
 
   /** Controla visibilidade para consumers via signal. */
@@ -147,7 +150,9 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
 
   /** Abre o modal de confirmação, respeitando a fila de fechamento. */
   open(): void {
-    scheduleWhenModalsReady(() => {
+    // Cancela agendamento anterior pendente (evita show duplicado).
+    this.cancelScheduledOpen?.();
+    this.cancelScheduledOpen = scheduleWhenModalsReady(() => {
       this.visivel.set(true);
       this.modalInstance?.show();
     });
@@ -159,6 +164,9 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    // Cancela abertura agendada se ainda não disparou.
+    this.cancelScheduledOpen?.();
+
     // Dispose da instância: remove backdrop e classes do body deste modal
     // sem afetar outros modais que possam estar abertos.
     this.modalInstance?.dispose();

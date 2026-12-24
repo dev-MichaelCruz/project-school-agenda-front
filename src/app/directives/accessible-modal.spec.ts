@@ -32,9 +32,6 @@ describe('AccessibleModal (via sinal aberto)', () => {
     fixture.detectChanges();
   });
 
-  const modalElement = (): HTMLElement =>
-    fixture.nativeElement.querySelector('.modal') as HTMLElement;
-
   it('should focus the initial control when opened via signal', () => {
     const opener = fixture.nativeElement.querySelector('#opener') as HTMLElement;
     opener.focus();

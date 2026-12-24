@@ -94,6 +94,12 @@
     <fieldset class="mb-4">
       <legend class="form-label fs-6">Turmas</legend>
 
+      <app-data-feedback
+        [state]="estadoTurmas()"
+        [emptyMessage]="availableClassrooms().length === 0 ? 'Nenhuma turma cadastrada.' : 'Sem dados encontrados.'"
+        (retry)="recarregarTurmas()"
+      />
+
       <div formArrayName="classrooms">
         @for (turma of classrooms.controls; track $index) {
           <div class="mb-3">

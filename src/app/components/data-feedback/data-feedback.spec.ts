@@ -4,7 +4,8 @@ import { DataFeedback } from './data-feedback';
 import { DataLoadState } from '../../utils/data-load-state';
 
 describe('DataFeedback', () => {
-  let fixture: ComponentFixture<any>;
+  let fixture: ComponentFixture<unknown>;
+  let host: { onRetry: jasmine.Spy };
 
   const setup = (state: DataLoadState | 'empty', emptyMessage?: string) => {
     @Component({
@@ -26,6 +27,7 @@ describe('DataFeedback', () => {
       providers: [provideZonelessChangeDetection()],
     });
     fixture = TestBed.createComponent(HostComponent);
+    host = fixture.componentInstance as unknown as { onRetry: jasmine.Spy };
     fixture.detectChanges();
     return fixture;
   };
@@ -52,7 +54,7 @@ describe('DataFeedback', () => {
     expect(el.textContent).toContain('O tempo de espera se esgotou.');
     expect(el.querySelector('.data-feedback')?.getAttribute('role')).toBe('status');
     el.querySelector<HTMLButtonElement>('button')!.click();
-    expect((f.componentInstance as any).onRetry).toHaveBeenCalled();
+    expect(host.onRetry).toHaveBeenCalled();
   });
 
   it('should show error message with alert role and retry button', () => {
@@ -61,7 +63,7 @@ describe('DataFeedback', () => {
     expect(el.textContent).toContain('Não foi possível carregar os dados.');
     expect(el.querySelector('.data-feedback')?.getAttribute('role')).toBe('alert');
     el.querySelector<HTMLButtonElement>('button')!.click();
-    expect((f.componentInstance as any).onRetry).toHaveBeenCalled();
+    expect(host.onRetry).toHaveBeenCalled();
   });
 
   it('should show custom empty message', () => {

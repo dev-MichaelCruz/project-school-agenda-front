@@ -68,9 +68,11 @@
       <button
         type="button"
         class="btn-lida"
+        [disabled]="atualizando()"
+        [attr.aria-busy]="atualizando() ? 'true' : null"
         (click)="marcarComoLida.emit()">
 
-        Marcar como lida
+        {{ atualizando() ? 'Marcando...' : 'Marcar como lida' }}
 
       </button>
 

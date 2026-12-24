@@ -8,18 +8,28 @@ import { App } from './app';
 import { AuthService } from './services/auth.service';
 
 describe('App', () => {
-  let routerEvents: Subject<any>;
+  type MediaQueryStub = Partial<MediaQueryList>;
+  let routerEvents: Subject<unknown>;
   let authMock: { isLoggedIn: () => boolean; role: () => string | null };
-  let mediaQueryListeners: Array<(event: MediaQueryListEvent) => void>;
+  let mediaQueryListeners: ((event: MediaQueryListEvent) => void)[];
 
   const mockMediaQuery = (matches: boolean) => {
     mediaQueryListeners = [];
-    spyOn(window, 'matchMedia').and.callFake(() => ({
+    const addEventListener = (
+      _type: string,
+      listener: EventListenerOrEventListenerObject,
+    ): void => {
+      if (typeof listener === 'function') mediaQueryListeners.push(listener);
+    };
+    const stub: MediaQueryStub = {
       matches,
       media: '(max-width: 767.98px)',
-      addEventListener: (_: string, cb: any) => mediaQueryListeners.push(cb),
-      removeEventListener: () => {},
-    }) as any);
+      addEventListener,
+      removeEventListener: () => undefined,
+    };
+    spyOn(window, 'matchMedia').and.callFake(
+      (() => stub) as unknown as () => MediaQueryList,
+    );
   };
 
   beforeEach(async () => {
@@ -48,8 +58,7 @@ describe('App', () => {
 
   const setup = () => {
     const fixture = TestBed.createComponent(App);
-    const app = fixture.componentInstance;
-    return { fixture, app };
+    return { fixture, app: fixture.componentInstance };
   };
 
   it('should create the app', () => {
@@ -113,7 +122,7 @@ describe('App', () => {
   });
 
   it('should focus the main heading after the second navigation', async () => {
-    const { fixture, app } = setup();
+    const { fixture } = setup();
     fixture.detectChanges();
 
     const heading = document.createElement('h2');
