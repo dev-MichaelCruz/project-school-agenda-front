@@ -750,6 +750,37 @@ describe('Modais compartilhados — sequência real', () => {
       expect(document.querySelectorAll('.modal-backdrop').length).toBe(0);
     });
 
+    it('close() durante a abertura: aguarda o shown antes de solicitar o hide', async () => {
+      const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
+      const confirmElement = (fixture.nativeElement as HTMLElement)
+        .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+
+      // 1) Abertura em andamento (show disparado; o shown chega após a
+      //    "animação" do fake — fase 'opening').
+      confirmModal.open();
+      expect(calls).toEqual(['show']);
+
+      // 2) Fechamento solicitado ANTES do shown: o Bootstrap ignora hide()
+      //    durante uma transição de abertura — o programa adia o hide e
+      //    registra o fechamento autorizado para o shown.
+      confirmModal.close();
+      expect(calls).toEqual(['show']);
+
+      // 3) O shown conclui a abertura: o hide autorizado é solicitado. O
+      //    fake ASSÍNCRONO não emite hidden automaticamente — o hidden do
+      //    ciclo de fechamento é despachado manualmente (evento de
+      //    conclusão), exatamente como no teste de sequenciamento.
+      await wait(250);
+      expect(calls).toEqual(['show', 'hide']);
+      expect(confirmModal.visivel()).toBeTrue();
+
+      confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
+      // 'hidden' é uma fase do lifecycle (não gera entrada em calls — o
+      // fake só registra show/hide/dispose).
+      expect(calls).toEqual(['show', 'hide']);
+      expect(confirmModal.visivel()).toBeFalse();
+    });
+
     it('TESTE 2 — destruição DURANTE a abertura: sem exceção, sem elementos órfãos e fila funcional', async () => {
       const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
 
@@ -759,12 +790,13 @@ describe('Modais compartilhados — sequência real', () => {
       expect(() => fixture.destroy()).not.toThrow();
 
       // 2) Aguardar o término das transições: o finalize seguro fecha o
-      //    modal autorizado e descarta a instância — sem exceção. Sequência
-      //    do fake assíncrono: show é disparado (a fase 'opening' existe
-      //    para a transição em andamento); o teardown de CONFIRMAÇÃO
-      //    espera o shown e solicita o fechamento autorizado (hide); o
-      //    dispose do aviso embutido (fase 'hidden') ocorre na destruição
-      //    do host; o hidden conclui e o dispose da confirmação finaliza.
+      //    modal autorizado e descarta a instância — sem exceção.
+      //    Sequência do fake assíncrono: show é disparado; o dispose do
+      //    aviso embutido (fase 'hidden') ocorre na destruição do host; o
+      //    teardown de CONFIRMAÇÃO espera o shown e solicita o fechamento
+      //    autorizado (hide, fase 'closing') — o ciclo de fechamento
+      //    completa com o hidden do teste de destruição durante o
+      //    fechamento (o fake não emite hidden por conta própria).
       await wait(500);
       expect(calls).toEqual(['show', 'dispose', 'hide', 'dispose']);
 
@@ -840,13 +872,13 @@ describe('Modais compartilhados — sequência real', () => {
       confirmModal.close();
       await wait(400);
 
-      // 2) Agendar a abertura de B e destruir o componente A após o início
-      //    de um novo fechamento: a fila é retida até a finalização segura.
-      //    O fechamento autorizado de A é reiniciado (nova transição do
-      //    fake em andamento); o teardown de A é coordenado com ela.
+      // 2) Agendar a abertura de B e iniciar um novo fechamento autorizado
+      //    (nova transição do fake em andamento), então destruir o
+      //    componente A: a fila é retida até a finalização segura e o
+      //    dispose da confirmação ainda NÃO ocorre.
       statusModal.open('Sucesso', 'Registro excluído.');
-      expect(calls).not.toContain('dispose');
       confirmModal.close();
+      expect(calls).not.toContain('dispose');
       expect(() => fixture.destroy()).not.toThrow();
 
       // 3) Aguardar a finalização: o teardown conclui e a fila é liberada

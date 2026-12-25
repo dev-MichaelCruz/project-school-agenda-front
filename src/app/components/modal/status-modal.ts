@@ -111,6 +111,13 @@ export class StatusModal implements AfterViewInit, OnDestroy {
   /** Marca a destruição do componente: bloqueia open() posteriores. */
   private destroyed = false;
 
+  /**
+   * Fechamento autorizado solicitado DURANTE a abertura: o Bootstrap ignora
+   * hide() enquanto a transição de abertura está em andamento — o hide é
+   * adiado para o `shown.bs.modal` (coordenado pelo lifecycle).
+   */
+  private pendingCloseDuringOpening = false;
+
   private readonly destroyRef = inject(DestroyRef);
 
   ngAfterViewInit(): void {
@@ -142,6 +149,13 @@ export class StatusModal implements AfterViewInit, OnDestroy {
 
           case 'shown':
             this.modalPhase = 'shown';
+
+            // Fechamento autorizado adiado durante a abertura: o hide só é
+            // aceito após a transição de abertura concluir.
+            if (this.pendingCloseDuringOpening) {
+              this.pendingCloseDuringOpening = false;
+              this.requestAuthorizedClose();
+            }
             break;
 
           case 'hide':
@@ -178,6 +192,7 @@ export class StatusModal implements AfterViewInit, OnDestroy {
 
     // Cancela agendamento anterior pendente (evita show duplicado).
     this.cancelScheduledOpen?.();
+    this.pendingCloseDuringOpening = false;
 
     // Execução síncrona (nenhum modal em fechamento): o callback dispara
     // IMEDIATAMENTE e o scheduleWhenModalsReady retorna no-op. Nesse caso
@@ -215,10 +230,24 @@ export class StatusModal implements AfterViewInit, OnDestroy {
       return;
     }
 
-    // O fechamento programático autorizado segue DIRETO para o hide():
-    // a coordenação do ciclo de vida (serial de fechamento) é iniciada no
-    // hide.bs.modal do componente e a fila só libera no hidden do mesmo
-    // elemento — não se espera a fase da transição.
+    // Abertura em andamento: o Bootstrap IGNORA hide() enquanto a
+    // transição de abertura não termina — o fechamento autorizado é
+    // adiado para o shown.bs.modal (coordenado pelo lifecycle).
+    if (this.modalPhase === 'opening') {
+      this.pendingCloseDuringOpening = true;
+      return;
+    }
+
+    this.requestAuthorizedClose();
+  }
+
+  /**
+   * Solicita o fechamento programático AUTORIZADO: marca o elemento antes
+   * do hide() (a diretiva `appAccessibleModal` consulta a marca e não
+   * cancela o hide.bs.modal durante pendência) e consome a marca na rede
+   * de segurança caso o hide() não produza o evento hide.bs.modal.
+   */
+  private requestAuthorizedClose(): void {
     const element = this.modalElement.nativeElement;
     markAuthorizedClose(element);
     this.modalInstance?.hide();
@@ -240,6 +269,9 @@ export class StatusModal implements AfterViewInit, OnDestroy {
     // Cancela abertura agendada se ainda não disparou.
     this.cancelScheduledOpen?.();
     this.cancelScheduledOpen = undefined;
+
+    // Um fechamento adiado durante a abertura não pode mais ser executado.
+    this.pendingCloseDuringOpening = false;
 
     // Destruição coordenada com o ciclo de vida do Bootstrap: a instância
     // só é descartada quando a transição em andamento termina (nenhum
