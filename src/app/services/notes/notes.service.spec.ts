@@ -381,5 +381,109 @@ describe('NotesService', () => {
       expect(service.notes()[0].lida).toBeFalse();
       expect(service.notes()[0].raw.status).toBe('OPEN');
     });
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Regressões da rodada 8: leituras descartadas (cacheGeneration
+    // invalidada) NÃO podem ter efeitos colaterais — não podem executar a
+    // reconciliação (que remove entradas de confirmedWrites) nem alterar o
+    // cachedStudentId. O contexto da leitura (token, geração, revisão) é
+    // capturado no momento da INSCRIÇÃO do Observable (defer).
+    // ─────────────────────────────────────────────────────────────────────
+
+    it('GET descartada por nova geração não modifica confirmedWrites', () => {
+      // 1. Aluno 1 com nota 10 + escrita confirmada registrada.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+      service.setStatus(notaOpen(10, 1), 'RESOLVED').subscribe();
+      httpMock.expectOne(`${api_service}/notes/10`).flush(null);
+
+      // 2. Leitura em voo do aluno 1 (criada e INSCRITA, ainda não
+      //    respondida) com um PATCH confirmado sobre a nota 10: a escrita
+      //    fica registrada em confirmedWrites.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+      service.setStatus(notaOpen(10, 1), 'RESOLVED').subscribe();
+      httpMock.expectOne(`${api_service}/notes/10`).flush(null);
+
+      // 3. Nova leitura em voo do aluno 1 (em voo, ainda não respondida) e
+      //    leitura do aluno 2 INSCRITA: a geração do aluno 1 é invalidada
+      //    pela geração vigente da carga do aluno 2 (passo 4).
+      service.list(1).subscribe();
+      service.list(2).subscribe();
+
+      // 4. A resposta obsoleta do aluno 1 chega agora, trazendo o DTO
+      //    divergente (OPEN — reversão legítima que, sem proteção, o cache
+      //    aceitaria). Ela é descartada pela geração: não pode alterar o
+      //    cache, e — o ponto central desta regressão — não pode executar a
+      //    reconciliação que removeria a entrada de confirmedWrites (um
+      //    `return` dentro do tap NÃO interrompe o pipeline RxJS).
+      httpMock.expectOne(`${api_service}/notes/student/2`).flush([]);
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+
+      // 5. A resposta obsoleta não sobrescreveu o cache: ele não contém a
+      //    nota do aluno 1 (a carga do aluno 2 o repôs com lista vazia).
+      expect(service.notes().find((n) => n.id === 10)).toBeUndefined();
+
+      // 6. Prova OBSERVÁVEL de que confirmedWrites sobreviveu: uma NOVA
+      //    leitura do aluno 1 captura a revisão ATUAL (igual à da escrita
+      //    confirmada) e, portanto, não é obsoleta — se a entrada
+      //    confirmada continuasse registrada, o DTO divergente (OPEN) seria
+      //    aceito legitimamente. Se a leitura descartada do passo 4 a
+      //    tivesse removido de confirmedWrites, o status permaneceria
+      //    OPEN localmente e a reconciliação o devolveria como RESOLVED —
+      //    o que é exatamente o vazamento que esta regressão proíbe.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+      expect(service.notes()[0].lida).toBeFalse();
+      expect(service.notes()[0].raw.status).toBe('OPEN');
+    });
+
+    it('GET descartada por clearCache não produz efeitos colaterais no cache', () => {
+      // 1. Carrega o aluno 1 e dispara um refresh em voo.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+      service.list(1).subscribe();
+      const inFlightGet = httpMock.expectOne(`${api_service}/notes/student/1`);
+
+      // 2. clearCache invalida o cache (e a geração da leitura em voo).
+      service.clearCache();
+      expect(service.notes()).toEqual([]);
+
+      // 3. A leitura obsoleta responde: não repopula o cache limpo.
+      inFlightGet.flush([notaOpen(10, 1)]);
+      expect(service.notes()).toEqual([]);
+
+      // 4. Uma NOVA leitura do aluno 1 após o clearCache funciona
+      //    normalmente — nada da leitura descartada contaminou a seguinte.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+      expect(service.notes().length).toBe(1);
+      expect(service.notes()[0].raw.status).toBe('OPEN');
+    });
+
+    it('Observable criado antes do PATCH e inscrito após sua confirmação usa a revisão da inscrição', () => {
+      // 1. Aluno 1 com nota 10 no cache.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+
+      // 2. PATCH confirmado (revisão de escrita incrementada).
+      service.setStatus(notaOpen(10, 1), 'RESOLVED').subscribe();
+      httpMock.expectOne(`${api_service}/notes/10`).flush(null);
+
+      // 3. Uma leitura é CRIADA (cold) antes de qualquer leitura responder
+      //    e INSCRITA APÓS a confirmação do PATCH: o defer captura a
+      //    revisão vigente no momento da INSCRIÇÃO — que é POSTERIOR à
+      //    escrita confirmada. A criação antecipada do Observable não
+      //    antecede a escrita para fins de reconciliação.
+      const deferred = service.list(1);
+      deferred.subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+
+      // 4. Como a leitura foi INICIADA após a confirmação, o DTO
+      //    divergente (OPEN — reversão legítima do servidor) é aceito: não
+      //    se exige leitura intermediária com RESOLVED.
+      expect(service.notes()[0].lida).toBeFalse();
+      expect(service.notes()[0].raw.status).toBe('OPEN');
+    });
   });
 });

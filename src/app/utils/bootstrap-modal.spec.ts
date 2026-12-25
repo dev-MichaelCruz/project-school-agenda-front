@@ -5,6 +5,7 @@ import {
   dispatchModalDisposed,
   getBootstrap,
   modalLifecycleEvents,
+  resetClosingSerial,
   scheduleWhenModalsReady,
 } from './bootstrap-modal';
 
@@ -12,6 +13,10 @@ describe('bootstrap-modal', () => {
   afterEach(() => {
     delete (globalThis as { bootstrap?: unknown }).bootstrap;
     document.body.classList.remove('modal-open');
+    // O serial é um singleton de módulo: cada teste começa com a fila limpa
+    // (sem pendências nem callbacks de abertura pendentes de testes
+    // anteriores).
+    resetClosingSerial();
   });
 
   describe('getBootstrap', () => {
@@ -422,6 +427,124 @@ describe('bootstrap-modal', () => {
         } finally {
           abandoned.remove();
         }
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Regressões da rodada 8: a fila de modais é uma COLEÇÃO CENTRAL de
+    // callbacks pendentes — os agendamentos não registram listeners
+    // individuais nos elementos capturados no agendamento, e a liberação
+    // (releaseClosing) é o único ponto que notifica os callbacks.
+    // ─────────────────────────────────────────────────────────────────────
+
+    it('cenário 1: recuperação por timeout do elemento desconectado NOTIFICA a abertura agendada', () => {
+      jasmine.clock().install();
+      try {
+        // 1) Fechamento de A (elemento permanece no DOM no begin).
+        beginModalClosing(element);
+        // 2) Abertura de B agendada enquanto A fecha.
+        let openedB = false;
+        scheduleWhenModalsReady(() => (openedB = true));
+        expect(openedB).toBeFalse();
+        // 3) A removida do DOM SEM emitir hidden ou disposed.
+        element.remove();
+        // 4) Mecanismo de recuperação: após o tempo de recuperação, a
+        //    instância é classificada como abandonada e a fila liberada.
+        jasmine.clock().tick(400);
+        // 5) B abriu exatamente uma vez — a recuperação notifica a coleção
+        //    central de callbacks (sem correção, o listener solto no
+        //    elemento removido nunca dispararia).
+        expect(openedB).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('cenário 2: substituição de fechamento preserva os callbacks agendados — hidden do elemento antigo não libera', () => {
+      const elementA = document.createElement('div');
+      const elementB = document.createElement('div');
+      document.body.append(elementA, elementB);
+      try {
+        // 1) Fechamento de A.
+        beginModalClosing(elementA);
+        // 2) Abertura de C agendada durante o fechamento de A.
+        let openedC = false;
+        scheduleWhenModalsReady(() => (openedC = true));
+        // 3) Fechamento de B substitui a pendência de A. O callback agendado
+        //    NÃO pode se perder: ele pertence à fila, não ao elemento.
+        beginModalClosing(elementB);
+        // 4) Hidden de A (evento de fechamento antigo) não libera C.
+        elementA.dispatchEvent(new Event('hidden.bs.modal'));
+        // 5) C permanece fechado.
+        expect(openedC).toBeFalse();
+        // 6) Hidden de B (fechamento atual) libera a fila.
+        elementB.dispatchEvent(new Event('hidden.bs.modal'));
+        // 7) C abre exatamente uma vez.
+        expect(openedC).toBeTrue();
+      } finally {
+        elementA.remove();
+        elementB.remove();
+      }
+    });
+
+    it('cenário 3: agendamento durante fechamento prolongado (1000ms, elemento conectado) não abre sem hidden', () => {
+      jasmine.clock().install();
+      try {
+        // 1) Fechamento iniciado; 2) abertura agendada.
+        beginModalClosing(element);
+        let opened = false;
+        scheduleWhenModalsReady(() => (opened = true));
+        // 3) 1000ms com o elemento conectado (animação prolongada): o tempo
+        //    decorrido não autoriza a abertura.
+        jasmine.clock().tick(1000);
+        // 4) A abertura não ocorreu.
+        expect(opened).toBeFalse();
+        // 5) Hidden chega.
+        element.dispatchEvent(new Event('hidden.bs.modal'));
+        // 6) Abertura única.
+        expect(opened).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('cenário 4: cancelamento individual impede a execução mesmo após a liberação do fechamento', () => {
+      beginModalClosing(element);
+      let opened = false;
+      const cancel = scheduleWhenModalsReady(() => (opened = true));
+      expect(opened).toBeFalse();
+
+      // 3) Cancelamento do agendamento.
+      cancel();
+
+      // 4) Liberação do fechamento.
+      element.dispatchEvent(new Event('hidden.bs.modal'));
+
+      // 5) O callback cancelado não executa.
+      expect(opened).toBeFalse();
+    });
+
+    it('cenário 5: elemento desconectado APÓS a primeira verificação de recuperação não bloqueia a fila', () => {
+      jasmine.clock().install();
+      try {
+        // 1) Fechamento iniciado com o elemento CONECTADO.
+        beginModalClosing(element);
+        // 2) Abertura agendada.
+        let opened = false;
+        scheduleWhenModalsReady(() => (opened = true));
+        // 3) Primeira verificação de recuperação com elemento conectado: o
+        //    tick chega ANTES do tempo de recuperação — nada é liberado.
+        jasmine.clock().tick(100);
+        // 4) Elemento desconectado SEM emitir disposed/hidden.
+        element.remove();
+        // 5) Recuperação posterior: após o tempo de recuperação a instância
+        //    é classificada como abandonada e a fila libera — sem bloqueio
+        //    permanente, mesmo a desconexão tendo ocorrido depois do
+        //    primeiro tick.
+        jasmine.clock().tick(400);
+        expect(opened).toBeTrue();
       } finally {
         jasmine.clock().uninstall();
       }

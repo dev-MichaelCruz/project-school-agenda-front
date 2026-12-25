@@ -94,14 +94,21 @@ export function consumeAuthorizedClose(element: HTMLElement): boolean {
  *   (início real do fechamento, não no fim);
  * - a fila é liberada no `hidden.bs.modal` DO MESMO elemento — o hidden de
  *   outro modal nunca libera a fila de um fechamento em andamento;
- * - o timeout de segurança (350ms) é apenas rede de proteção contra eventos
- *   perdidos (ex.: modal destruído no meio da animação), nunca a garantia
- *   principal de fim de animação.
+ * - o timeout de recuperação (350ms) é apenas rede de proteção para
+ *   instâncias ABANDONADAS (elemento desconectado do DOM): ele libera a
+ *   fila E notifica a coleção central de aberturas agendadas — nunca a
+ *   garantia principal de fim de animação (elemento conectado mantém a fila
+ *   retida até o hidden).
  *
- * Registro e remoção usam a MESMA instância: o listener é registrado no
- * elemento e também removido do elemento (inclusive no caminho do timeout
- * de segurança e na substituição por um fechamento mais novo do mesmo
- * elemento) — nunca em uma instância diferente.
+ * Fila de abertura CENTRALIZADA (rodada 8): `scheduleWhenModalsReady()`
+ * registra callbacks em `pendingOpens` — sem listeners individuais nos
+ * elementos capturados no agendamento. A liberação (`releaseClosing`) é o
+ * ÚNICO ponto que notifica os callbacks: eventos de fechamentos antigos,
+ * timers antigos ou elementos substituídos nunca liberam a fila.
+ *
+ * Cada fechamento recebe uma `generation` própria (identidade): timers e
+ * eventos são sempre verificados contra a geração vigente — um timer
+ * antigo nunca libera uma operação mais recente.
  *
  * Modelado como objeto único (e não Promise reatribuída) para que o estado
  * seja consistente mesmo com testes que criam/destroem componentes no mesmo
@@ -110,17 +117,20 @@ export function consumeAuthorizedClose(element: HTMLElement): boolean {
 const closingSerial: {
   pending: boolean;
   element: HTMLElement | null;
+  generation: number;
   onHidden: () => void;
   onDisposed: () => void;
   safety: ReturnType<typeof setTimeout> | undefined;
-  disposed: boolean;
+  /** Coleção central de aberturas agendadas (notificada na liberação). */
+  pendingOpens: (() => void)[];
 } = {
   pending: false,
   element: null,
+  generation: 0,
   onHidden: () => undefined,
   onDisposed: () => undefined,
   safety: undefined,
-  disposed: false,
+  pendingOpens: [],
 };
 
 /**
@@ -149,22 +159,26 @@ export function beginModalClosing(element: HTMLElement): void {
     closingSerial.safety = undefined;
   }
 
+  // NOVA identidade de fechamento: qualquer callback (listener ou timer)
+  // registrado para a geração anterior torna-se inócuo — eventos e timers
+  // antigos nunca liberam a operação mais recente.
+  const generation = ++closingSerial.generation;
+
   closingSerial.pending = true;
   closingSerial.element = element;
-  closingSerial.disposed = false;
 
   // Liberação principal (evento de conclusão): hidden.bs.modal do MESMO
   // modal que iniciou o fechamento. O evento é despachado no elemento
   // (bubbles:false por padrão), então um evento de OUTRO elemento nunca
   // alcança este listener — isolamento por elemento sem listeners globais.
-  closingSerial.onHidden = (): void => releaseClosing(element);
+  closingSerial.onHidden = (): void => releaseClosing(element, generation);
 
   // Registro e remoção na MESMA instância (o elemento).
   element.addEventListener('hidden.bs.modal', closingSerial.onHidden, { once: true });
 
   // Destruição explícita (dispose do componente): recupera a fila
   // imediatamente — o modal foi descartado e o hidden nunca chegará.
-  closingSerial.onDisposed = (): void => releaseClosing(element);
+  closingSerial.onDisposed = (): void => releaseClosing(element, generation);
   element.addEventListener('disposed', closingSerial.onDisposed);
 
   // Rede de segurança — APENAS recuperação de instância abandonada: uma
@@ -172,27 +186,37 @@ export function beginModalClosing(element: HTMLElement): void {
   // autorização suficiente para abrir outro modal). O timeout distingue a
   // instância destruída (elemento desconectado do DOM → liberada aqui) da
   // animação ainda em andamento (elemento conectado → fila permanece
-  // pendente até o hidden do elemento).
+  // pendente até o hidden do elemento). A geração é validada antes de
+  // qualquer efeito: um timer antigo nunca libera um fechamento mais
+  // recente.
   closingSerial.safety = setTimeout(() => {
+    if (closingSerial.generation !== generation) return;
     if (!element.isConnected) {
-      releaseClosing(element);
+      releaseClosing(element, generation);
     }
   }, ABANDONED_RECOVERY_MS);
 }
 
 /**
- * Libera o serial de fechamento do elemento `element` — só se ele ainda for
- * o elemento em fechamento (callbacks de fechamentos antigos não liberam
- * fechamentos mais recentes). Idempotente: hidden + timeout repetidos não
- * têm efeito colateral, e o listener é sempre removido da mesma instância
- * em que foi registrado.
+ * ÚNICO ponto de liberação da fila: encerra o fechamento e NOTIFICA os
+ * callbacks de abertura pendentes. Só libera quando o elemento E a geração
+ * conferem (eventos/timers de fechamentos antigos não liberam fechamentos
+ * mais recentes — a substituição de um fechamento por outro preserva os
+ * callbacks já agendados, que pertencem à fila, não ao elemento).
+ * Idempotente: hidden + timeout repetidos não têm efeito colateral, e o
+ * listener é sempre removido da mesma instância em que foi registrado.
  */
-function releaseClosing(element: HTMLElement): void {
-  if (!closingSerial.pending || closingSerial.element !== element) return;
+function releaseClosing(element: HTMLElement, generation: number): void {
+  if (
+    !closingSerial.pending ||
+    closingSerial.element !== element ||
+    closingSerial.generation !== generation
+  ) {
+    return;
+  }
 
   closingSerial.pending = false;
   closingSerial.element = null;
-  closingSerial.disposed = false;
 
   // Cleanup completo na MESMA instância em que os listeners foram
   // registrados (hidden, disposed e timer de recuperação).
@@ -203,6 +227,15 @@ function releaseClosing(element: HTMLElement): void {
   element.removeEventListener('disposed', onDisposed);
   clearTimeout(closingSerial.safety);
   closingSerial.safety = undefined;
+
+  // Notificação da fila CENTRAL de aberturas: os callbacks são copiados
+  // antes da execução (um callback agendado dentro de outro não reentra
+  // nesta liberação) e executam uma única vez — sem listener individual
+  // nos elementos, o callback não pode se perder em fechamentos
+  // substituídos nem disparar duas vezes.
+  const pending = closingSerial.pendingOpens;
+  closingSerial.pendingOpens = [];
+  for (const open of pending) open();
 }
 
 /** Remove o listener do elemento usando a mesma instância do registro. */
@@ -234,8 +267,10 @@ export function resetClosingSerial(): void {
   closingSerial.element = null;
   closingSerial.onHidden = () => undefined;
   closingSerial.onDisposed = () => undefined;
-  closingSerial.disposed = false;
   closingSerial.safety = undefined;
+  // Os callbacks de abertura pendentes pertencem à fila: o reset os descarta
+  // junto com a pendência (nenhuma liberação futura os executa).
+  closingSerial.pendingOpens = [];
 }
 
 /**
@@ -257,8 +292,9 @@ const noop = (): void => {};
  */
 export function scheduleWhenModalsReady(action: () => void): () => void {
   // A decisão de liberação é CENTRALIZADA no serial de fechamento: este
-  // agendamento apenas se inscreve para ser notificado — não há timer
-  // próprio nem execução independente do `hidden.bs.modal` do elemento em
+  // agendamento apenas registra um callback na coleção central de aberturas
+  // pendentes — sem listeners individuais nos elementos, sem timer próprio
+  // e sem execução independente do `hidden.bs.modal` do elemento em
   // fechamento (o decurso do tempo não autoriza a abertura).
   if (!closingSerial.pending) {
     // Nenhum fechamento em andamento: executa já, mantendo o contrato
@@ -267,41 +303,32 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
     return noop;
   }
 
-  // Elemento alvo capturado EXPLICITAMENTE no agendamento: o cleanup do
-  // cancelamento não pode ler `closingSerial.element`, que pode ter sido
-  // alterado ou limpo por outro beginModalClosing/release entre a criação
-  // do agendamento e o cancelamento — isso removeria o listener do elemento
-  // errado e deixaria um listener órfão (ou não removeria este).
-  const target = closingSerial.element;
-
   let cancelled = false;
 
-  // Notificação: a ação dispara SOMENTE quando o serial do elemento em
-  // fechamento for liberado (hidden.bs.modal do mesmo elemento ou
-  // recuperação de instância destruída) — uma única vez por agendamento.
+  // Callback registrado na coleção CENTRAL: pertence à fila, não ao elemento
+  // capturado no agendamento. Quando a liberação ocorre (hidden do elemento
+  // atual, destruição ou recuperação de instância abandonada), TODOS os
+  // callbacks pendentes são notificados — a substituição de um fechamento
+  // não perde callbacks agendados e eventos de fechamentos antigos não os
+  // disparam.
   const onRelease = (): void => {
     if (cancelled) return;
-    removeReleaseListeners();
+    cancel();
     action();
   };
+  closingSerial.pendingOpens.push(onRelease);
 
-  const removeReleaseListeners = (): void => {
-    if (!target) return;
-    target.removeEventListener('hidden.bs.modal', onRelease);
-    target.removeEventListener('disposed', onRelease);
-  };
-
-  if (target) {
-    target.addEventListener('hidden.bs.modal', onRelease);
-    target.addEventListener('disposed', onRelease);
-  }
-
-  return () => {
+  const cancel = (): void => {
     if (cancelled) return;
     cancelled = true;
-    // Remove os listeners do MESMO elemento em que foram registrados.
-    removeReleaseListeners();
+    // Remoção individual deste callback da coleção central (índice
+    // verificado na remoção: outros callbacks podem ter sido adicionados
+    // depois).
+    const index = closingSerial.pendingOpens.indexOf(onRelease);
+    if (index !== -1) closingSerial.pendingOpens.splice(index, 1);
   };
+
+  return cancel;
 }
 
 /**

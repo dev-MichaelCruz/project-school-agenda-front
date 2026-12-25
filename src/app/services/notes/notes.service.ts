@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Note, NoteDTO } from '../../models/notes.dto';
-import { Observable, map, tap } from 'rxjs';
+import { Observable, defer, map, tap } from 'rxjs';
 import { api_service } from '../base-url';
 import { currentSessionToken } from '../session-storage';
 import { discardIfStaleSession } from '../current-session';
@@ -45,9 +45,6 @@ export class NotesService {
 
   readonly notes = this._notes.asReadonly();
 
-  /** Aluno dono da lista atual do cache (isolamento de respostas). */
-  private cachedStudentId: number | null = null;
-
   /**
    * Escritas confirmadas (PATCH com sucesso) pendentes de reconciliação
    * com o servidor. Campo PRIVADO da instância: o estado não vaza entre
@@ -75,52 +72,55 @@ export class NotesService {
 
   /** Notes of a student. */
   list(studentId: number): Observable<Note[]> {
+    // Contexto capturado na CHAMADA (contrato existente): token de sessão e
+    // geração da leitura. A REVISÃO de escrita é capturada no momento da
+    // INSCRIÇÃO (defer): um Observable cold criado antes de uma PATCH e
+    // inscrito depois usa a revisão vigente na inscrição — a criação do
+    // Observable nunca antecede uma escrita para fins de reconciliação.
     const originToken = currentSessionToken();
-    // Geração capturada no início da leitura: se mudar antes da aplicação
-    // (nova carga ou clearCache), a resposta é obsoleta e descartada.
     const generation = ++this.cacheGeneration;
-    // Revisão de escrita capturada no INÍCIO efetivo da leitura: leituras
-    // respondidas com DTO divergente de uma escrita confirmada com revisão
-    // posterior são obsoletas; leituras iniciadas após a confirmação
-    // aceitam o estado do servidor (sem exigir leitura intermediária).
-    const capturedRevision = this.writeRevision;
 
-    return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
-      discardIfStaleSession(originToken),
-      map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
-      // A posse das notas vem do DTO RESPOSTO (a resposta é a fonte da
-      // verdade da posse) — registrada no momento da aplicação, nunca antes
-      // de qualquer validação.
-      tap(() => {
-        // clearCache/troca de carga durante o voo torna esta geração
-        // obsoleta: não repopula o cache limpo.
-        if (generation !== this.cacheGeneration) return;
+    return defer(() => {
+      // Revisão de escrita capturada no início efetivo da leitura: leituras
+      // respondidas com DTO divergente de uma escrita confirmada com revisão
+      // posterior são obsoletas; leituras iniciadas após a confirmação
+      // aceitam o estado do servidor (sem exigir leitura intermediária).
+      const capturedRevision = this.writeRevision;
 
-        this.cachedStudentId = studentId;
-      }),
-      // Reconciliação temporal resolvida NO MOMENTO DA RESPOSTA: somente a
-      // nota confirmada é ajustada e APENAS quando a escrita foi confirmada
-      // DEPOIS do início desta leitura (leitura obsoleta). Leituras não
-      // descartadas por cacheGeneration atualizam o cache: a reconciliação
-      // nunca tem efeitos colaterais sobre leituras obsoletas.
-      map((notes) =>
-        notes.map((note) => this.applyConfirmedWrite(note, capturedRevision)),
-      ),
-      tap((notes) => {
-        if (generation !== this.cacheGeneration) return;
-        this._notes.set(notes);
-      }),
-    );
+      return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
+        discardIfStaleSession(originToken),
+        map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
+        // Geração verificada ANTES de qualquer efeito colateral: uma
+        // resposta descartada não altera o cache nem executa a reconciliação
+        // (que remove entradas de confirmedWrites) — um `return` dentro de
+        // um tap NÃO interromperia o pipeline RxJS. A resposta descartada
+        // emite uma lista vazia: o signal é reposto sem efeito visível
+        // (uma resposta vazia real produz o mesmo resultado).
+        map((notes) => {
+          if (generation !== this.cacheGeneration) return [];
+          // A posse das notas vem do DTO RESPOSTO; o aluno da requisição é
+          // o contexto de reconciliação (o studentId da própria resposta —
+          // sem depender de estado global mutável para identificá-la).
+          // Reconciliação temporal resolvida NO MOMENTO DA RESPOSTA:
+          // somente a nota confirmada é ajustada e APENAS quando a escrita
+          // foi confirmada DEPOIS do início desta leitura (leitura
+          // obsoleta).
+          return notes.map((note) => this.applyConfirmedWrite(note, capturedRevision, studentId));
+        }),
+        tap((notes) => {
+          this._notes.set(notes);
+        }),
+      );
+    });
   }
 
   /** Invalida o cache (logout / troca de usuário). */
   clearCache(): void {
     this.confirmedWrites.clear();
-    this.cachedStudentId = null;
     // Metadados de revisão de escrita invalidados junto com o cache.
     this.writeRevision = 0;
     // Geração incrementada: leituras em voo iniciadas antes da invalidação
-    // são descartadas na aplicação ao cache (guardas nos taps).
+    // são descartadas na aplicação ao cache (guarda de geração no map).
     this.cacheGeneration++;
     this._notes.set([]);
   }
@@ -224,19 +224,18 @@ export class NotesService {
    *   exigir leitura intermediária confirmatória. O registro é removido
    *   (evita crescimento indefinido do Map).
    */
-  private applyConfirmedWrite(note: Note, capturedRevision: number): Note {
+  private applyConfirmedWrite(note: Note, capturedRevision: number, readStudentId: number): Note {
     const write = this.confirmedWrites.get(note.id);
     if (!write) return note;
 
     // Isolamento entre alunos: a escrita só é aplicada a uma resposta cujo
-    // DTO pertence ao mesmo aluno da escrita. Sem studentId no DTO, a posse
-    // é verificada pelo aluno dono da resposta em cache.
+    // DTO pertence ao mesmo aluno da escrita. O aluno da REQUISIÇÃO em curso
+    // (contexto da leitura) é a fonte do isolamento quando o DTO não traz
+    // studentId — sem depender de estado global mutável.
     const ownerFromDto = note.raw.studentId ?? null;
     if (write.studentId !== null) {
       if (ownerFromDto !== null && ownerFromDto !== write.studentId) return note;
-      if (ownerFromDto === null && this.cachedStudentId !== null && this.cachedStudentId !== write.studentId) {
-        return note;
-      }
+      if (ownerFromDto === null && readStudentId !== write.studentId) return note;
     }
 
     // Leitura iniciada APÓS a confirmação: reflete o estado atual do
