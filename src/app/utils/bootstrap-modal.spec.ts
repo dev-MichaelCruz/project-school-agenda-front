@@ -549,6 +549,92 @@ describe('bootstrap-modal', () => {
         jasmine.clock().uninstall();
       }
     });
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Pendências da revisão do commit 3a594d1:
+    // - a recuperação de instância abandonada é PERIÓDICA (uma checagem
+    //   única no timeout não cobre a remoção do elemento depois dela);
+    // - um callback que inicia outro fechamento DURANTE a liberação da
+    //   fila não pode ser liberado pela geração da operação antiga — o
+    //   próximo agendamento aguarda o hidden correspondente.
+    // ─────────────────────────────────────────────────────────────────────
+
+    it('recuperação periódica: elemento removido VÁRIAS checagens após o início recupera a fila sem bloqueio permanente', () => {
+      jasmine.clock().install();
+      try {
+        // 1) Fechamento iniciado com elemento conectado.
+        beginModalClosing(element);
+        let opened = false;
+        scheduleWhenModalsReady(() => (opened = true));
+
+        // 2) Uma checagem de recuperação ocorre com o elemento conectado
+        //    (primeiro ciclo): nada é liberado.
+        jasmine.clock().tick(400);
+        expect(opened).toBeFalse();
+
+        // 3) Elemento removido do DOM muito DEPOIS dessa checagem — um
+        //    timeout único já teria expirado; a recuperação precisa ser
+        //    rearmada para classificar a instância como abandonada.
+        jasmine.clock().tick(2000);
+        expect(opened).toBeFalse();
+        element.remove();
+
+        // 4) Ciclos de recuperação posteriores detectam a desconexão: a
+        //    fila é liberada e a abertura agendada notifica exatamente uma
+        //    vez — sem bloqueio permanente.
+        jasmine.clock().tick(400);
+        expect(opened).toBeTrue();
+
+        // Liberação única: ticks adicionais não reexecuta nada.
+        jasmine.clock().tick(2000);
+        expect(opened).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('callback que inicia novo fechamento durante a liberação: o próximo agendamento aguarda o hidden correspondente', () => {
+      jasmine.clock().install();
+      try {
+        const elementB = document.createElement('div');
+        document.body.appendChild(elementB);
+        try {
+          // 1) Fechamento de A (elemento conectado — a liberação virá do
+          //    hidden.bs.modal, não de recuperação por timeout).
+          beginModalClosing(element);
+
+          // 2) Abertura de B agendada; o callback inicia um NOVO fechamento
+          //    (do elemento B) durante a liberação da fila — cenário real
+          //    (fechamento do modal de sucesso antes do próximo).
+          let openedB = false;
+          scheduleWhenModalsReady(() => {
+            openedB = true;
+            beginModalClosing(elementB);
+          });
+
+          // 3) Liberação da fila via hidden de A: o callback executa e
+          //    coloca B em fechamento (nova geração de fechamento).
+          element.dispatchEvent(new Event('hidden.bs.modal'));
+          expect(openedB).toBeTrue();
+
+          // 4) Regressão: a liberação da geração ANTIGA não pode ter sido
+          //    reutilizada pelo novo fechamento — um novo agendamento fica
+          //    RETIDO até o hidden de B.
+          let openedC = false;
+          scheduleWhenModalsReady(() => (openedC = true));
+          jasmine.clock().tick(400);
+          expect(openedC).toBeFalse();
+
+          // 5) Hidden de B (o fechamento correspondente) libera C.
+          elementB.dispatchEvent(new Event('hidden.bs.modal'));
+          expect(openedC).toBeTrue();
+        } finally {
+          elementB.remove();
+        }
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
   });
 
   describe('modalLifecycleEvents', () => {
@@ -582,27 +668,31 @@ describe('bootstrap-modal', () => {
       expect(emissions).toBe(0);
     });
 
-    it('no dispose apenas completa sem emitir next nem tocar no body global', () => {
-      // Estado global "estranho" que NÃO deve ser limpo pelo dispose de um
-      // único modal: a limpeza indiscriminada apagaria o estado de outros
-      // modais abertos.
+    it('no dispose NOTIFICA a fase disposed antes de completar (o utilitário não toca no body)', () => {
+      // Estado global "estranho" que o OBSERVADOR deve distinguir: a fase
+      // 'disposed' foi introduzida para o componente coordenar a limpeza
+      // dos recursos do PRÓPRIO modal (registrados na abertura). O
+      // utilitário em si não limpa o body — a decisão de limpeza é do
+      // observador, por modal.
       document.body.classList.add('modal-open');
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
       document.body.appendChild(backdrop);
 
-      let emissions = 0;
+      const phases: string[] = [];
       let completed = false;
       modalLifecycleEvents(element).subscribe({
-        next: () => emissions++,
+        next: (phase) => phases.push(phase),
         complete: () => (completed = true),
       });
 
       dispatchModalDisposed(element);
 
-      expect(emissions).toBe(0);
+      // A destruição é notificada como fase e o Observable completa.
+      expect(phases).toEqual(['disposed']);
       expect(completed).toBeTrue();
-      // Isolamento: o dispose de UM modal não limpa body/backdrops globais.
+      // Isolamento: o utilitário NÃO toca no body — a limpeza fica a cargo
+      // do observador (componente), escopo a escopo de modal.
       expect(document.body.classList.contains('modal-open')).toBeTrue();
       expect(document.querySelectorAll('.modal-backdrop').length).toBe(1);
 
@@ -611,7 +701,7 @@ describe('bootstrap-modal', () => {
       backdrop.remove();
     });
 
-    it('sequência hide → hidden → disposed emite as duas fases e depois completa', () => {
+    it('sequência hide → hidden → disposed emite as três fases e depois completa', () => {
       const phases: string[] = [];
       let completed = false;
       modalLifecycleEvents(element).subscribe({
@@ -624,8 +714,10 @@ describe('bootstrap-modal', () => {
       expect(phases).toEqual(['hide', 'hidden']);
       expect(completed).toBeFalse();
 
+      // A destruição é notificada como fase 'disposed' (o componente usa
+      // essa fase para coordenar a limpeza dos recursos do próprio modal).
       dispatchModalDisposed(element);
-      expect(phases).toEqual(['hide', 'hidden']);
+      expect(phases).toEqual(['hide', 'hidden', 'disposed']);
       expect(completed).toBeTrue();
     });
 

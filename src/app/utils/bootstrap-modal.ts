@@ -108,7 +108,15 @@ export function consumeAuthorizedClose(element: HTMLElement): boolean {
  *
  * Cada fechamento recebe uma `generation` própria (identidade): timers e
  * eventos são sempre verificados contra a geração vigente — um timer
- * antigo nunca libera uma operação mais recente.
+ * antigo nunca libera uma operação mais recente. A geração também é
+ * capturada por cada callback agendado: se um callback inicia um NOVO
+ * fechamento durante a liberação (nova geração), um release tardio da
+ * geração antiga não o dispara.
+ *
+ * A recuperação de instância ABANDONADA é PERIÓDICA (ciclo de
+ * `ABANDONED_RECOVERY_MS`) enquanto o fechamento permanece pendente: uma
+ * checagem única no timeout não cobre a remoção do elemento do DOM depois
+ * dela. Cada ciclo reagenda-se e valida a geração antes de agir.
  *
  * Modelado como objeto único (e não Promise reatribuída) para que o estado
  * seja consistente mesmo com testes que criam/destroem componentes no mesmo
@@ -183,18 +191,28 @@ export function beginModalClosing(element: HTMLElement): void {
 
   // Rede de segurança — APENAS recuperação de instância abandonada: uma
   // animação prolongada mantém a fila retida (o decurso do tempo não é
-  // autorização suficiente para abrir outro modal). O timeout distingue a
+  // autorização suficiente para abrir outro modal). Cada ciclo distingue a
   // instância destruída (elemento desconectado do DOM → liberada aqui) da
   // animação ainda em andamento (elemento conectado → fila permanece
-  // pendente até o hidden do elemento). A geração é validada antes de
-  // qualquer efeito: um timer antigo nunca libera um fechamento mais
-  // recente.
-  closingSerial.safety = setTimeout(() => {
-    if (closingSerial.generation !== generation) return;
-    if (!element.isConnected) {
-      releaseClosing(element, generation);
-    }
-  }, ABANDONED_RECOVERY_MS);
+  // pendente até o hidden do elemento). A checagem é PERIÓDICA: uma
+  // remoção do elemento que ocorra DEPOIS de uma checagem (ex.: após a
+  // primeira) ainda é recuperada no ciclo seguinte — um timeout único
+  // prenderia a fila permanentemente. A geração é validada a cada ciclo:
+  // um timer antigo nunca libera um fechamento mais recente.
+  const scheduleRecoveryCheck = (): void => {
+    closingSerial.safety = setTimeout(() => {
+      if (closingSerial.generation !== generation) return;
+      if (!element.isConnected) {
+        releaseClosing(element, generation);
+        return;
+      }
+      // Elemento ainda conectado (animação em andamento): reagenda a
+      // checagem de abandono — a fila segue retida até o hidden do
+      // elemento ou até a detecção da desconexão em ciclo posterior.
+      scheduleRecoveryCheck();
+    }, ABANDONED_RECOVERY_MS);
+  };
+  scheduleRecoveryCheck();
 }
 
 /**
@@ -311,8 +329,15 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
   // callbacks pendentes são notificados — a substituição de um fechamento
   // não perde callbacks agendados e eventos de fechamentos antigos não os
   // disparam.
+  //
+  // A geração do fechamento em andamento é capturada no AGENDAMENTO: se o
+  // callback inicia um NOVO fechamento durante a própria liberação (nova
+  // geração de fechamento), um release tardio da geração ANTIGA não pode
+  // dispará-lo de novo nem liberar a operação mais recente.
+  const scheduledGeneration = closingSerial.generation;
   const onRelease = (): void => {
     if (cancelled) return;
+    if (closingSerial.pending && closingSerial.generation !== scheduledGeneration) return;
     cancel();
     action();
   };
@@ -339,17 +364,16 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
  * Os listeners são POR ELEMENTO (sem listeners globais indiscriminados no
  * document): cada modal coordena apenas o próprio ciclo.
  *
- * O `disposed` completa o Observable SEM tocar em `document.body` nem em
- * backdrops globais: a limpeza do body é responsabilidade exclusiva do
- * `dispose()` da instância do modal (Bootstrap), que remove apenas os
- * recursos do próprio modal. Uma limpeza indiscriminada apagaria o estado
- * de outros modais abertos (backdrop, classe modal-open) — inclusive em
- * testes que criam e destroem componentes no mesmo ciclo.
+ * A fase `disposed` é NOTIFICADA no evento `disposed` do elemento (antes de
+ * completar o Observable): quem destrói o modal coordena a limpeza dos
+ * recursos do próprio body — backdrop e bloqueio de rolagem criados pelo
+ * Bootstrap para ESTE modal. O utilitário não limpa o body diretamente: uma
+ * limpeza indiscriminada apagaria o estado de outros modais abertos.
  */
 export function modalLifecycleEvents(
   element: HTMLElement,
-): Observable<'hide' | 'hidden'> {
-  return new Observable<'hide' | 'hidden'>((subscriber) => {
+): Observable<'hide' | 'hidden' | 'disposed'> {
+  return new Observable<'hide' | 'hidden' | 'disposed'>((subscriber) => {
     const hide = (event: Event): void => {
       // Um hide CANCELADO (defaultPrevented=true) nunca completa: o
       // Bootstrap aborta o fechamento e o `hidden.bs.modal` nunca chega.
@@ -361,7 +385,15 @@ export function modalLifecycleEvents(
       subscriber.next('hide');
     };
     const hidden = (): void => subscriber.next('hidden');
-    const destroyed = (): void => subscriber.complete();
+    // A destruição é NOTIFICADA como fase 'disposed' ANTES de completar:
+    // o componente coordena a limpeza dos recursos do body (backdrop e
+    // bloqueio de rolagem) nesta fase — sem o evento, o dispose do
+    // componente durante o fechamento deixaria o body com a rolagem
+    // bloqueada.
+    const destroyed = (): void => {
+      subscriber.next('disposed');
+      subscriber.complete();
+    };
 
     element.addEventListener('hide.bs.modal', hide);
     element.addEventListener('hidden.bs.modal', hidden);

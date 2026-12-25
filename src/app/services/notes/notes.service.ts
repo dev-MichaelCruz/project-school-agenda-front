@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Note, NoteDTO } from '../../models/notes.dto';
-import { Observable, defer, map, tap } from 'rxjs';
+import { Observable, defer, filter, map, tap } from 'rxjs';
 import { api_service } from '../base-url';
 import { currentSessionToken } from '../session-storage';
 import { discardIfStaleSession } from '../current-session';
@@ -62,25 +62,30 @@ export class NotesService {
   private writeRevision = 0;
 
   /**
-   * Geração do cache: incrementada a cada carga iniciada E a cada clearCache.
-   * Leituras em voo capturam a geração no início; no momento da aplicação ao
-   * cache, se a geração mudou (nova carga ou clearCache), a resposta é
-   * obsoleta e não repopula o estado — sem nunca descarte respostas válidas
+   * Geração do cache: incrementada a cada carga INSCRITA (no momento da
+   * inscrição do Observable, dentro do defer) E a cada clearCache. Leituras
+   * em voo capturam a geração no início; no momento da aplicação ao cache,
+   * se a geração mudou (nova carga ou clearCache), a resposta é obsoleta e
+   * é INTERROMPIDA antes da emissão — sem nunca descarte respostas válidas
    * (o contador só é modificado por eventos reais, não por valor inicial).
    */
   private cacheGeneration = 0;
 
   /** Notes of a student. */
   list(studentId: number): Observable<Note[]> {
-    // Contexto capturado na CHAMADA (contrato existente): token de sessão e
-    // geração da leitura. A REVISÃO de escrita é capturada no momento da
-    // INSCRIÇÃO (defer): um Observable cold criado antes de uma PATCH e
-    // inscrito depois usa a revisão vigente na inscrição — a criação do
-    // Observable nunca antecede uma escrita para fins de reconciliação.
+    // Contexto capturado na CHAMADA (contrato existente): token de sessão.
+    // A GERAÇÃO e a REVISÃO de escrita são capturadas no momento da
+    // INSCRIÇÃO (defer): chamar list() sem subscribe não tem efeito algum —
+    // não incrementa a geração nem invalida leituras em voo — e cada
+    // inscrição do mesmo Observable captura o estado vigente do seu próprio
+    // momento de início.
     const originToken = currentSessionToken();
-    const generation = ++this.cacheGeneration;
 
     return defer(() => {
+      // Geração capturada na INSCRIÇÃO: uma nova carga ou um clearCache
+      // posteriores tornam esta leitura obsoleta (a resposta é interrompida
+      // na entrada, sem efeitos colaterais).
+      const generation = ++this.cacheGeneration;
       // Revisão de escrita capturada no início efetivo da leitura: leituras
       // respondidas com DTO divergente de uma escrita confirmada com revisão
       // posterior são obsoletas; leituras iniciadas após a confirmação
@@ -89,15 +94,16 @@ export class NotesService {
 
       return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
         discardIfStaleSession(originToken),
-        map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
         // Geração verificada ANTES de qualquer efeito colateral: uma
-        // resposta descartada não altera o cache nem executa a reconciliação
-        // (que remove entradas de confirmedWrites) — um `return` dentro de
-        // um tap NÃO interromperia o pipeline RxJS. A resposta descartada
-        // emite uma lista vazia: o signal é reposto sem efeito visível
-        // (uma resposta vazia real produz o mesmo resultado).
-        map((notes) => {
-          if (generation !== this.cacheGeneration) return [];
+        // resposta obsoleta é INTERROMPIDA aqui — não emite next para o
+        // consumidor, não executa a reconciliação (que removeria entradas
+        // de confirmedWrites) e não grava nada no cache (nem mesmo uma
+        // lista vazia que apagasse as anotações atuais de outro aluno).
+        // Um `return` dentro de um tap NÃO interromperia o pipeline RxJS;
+        // por isso a descarte é via filter.
+        filter(() => generation === this.cacheGeneration),
+        map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
+        map((notes) =>
           // A posse das notas vem do DTO RESPOSTO; o aluno da requisição é
           // o contexto de reconciliação (o studentId da própria resposta —
           // sem depender de estado global mutável para identificá-la).
@@ -105,8 +111,8 @@ export class NotesService {
           // somente a nota confirmada é ajustada e APENAS quando a escrita
           // foi confirmada DEPOIS do início desta leitura (leitura
           // obsoleta).
-          return notes.map((note) => this.applyConfirmedWrite(note, capturedRevision, studentId));
-        }),
+          notes.map((note) => this.applyConfirmedWrite(note, capturedRevision, studentId)),
+        ),
         tap((notes) => {
           this._notes.set(notes);
         }),

@@ -219,6 +219,56 @@ describe('Modais compartilhados — sequência real', () => {
       }
     });
 
+    it('destruição do componente DURANTE o fechamento (antes do hidden): sem erro, rolagem restaurada e modal posterior abre', () => {
+      jasmine.clock().install();
+      try {
+        const confirmElement = (fixture.nativeElement as HTMLElement)
+          .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+        const hostComponent = fixture.componentInstance;
+        const confirmModal = hostComponent.confirm as ConfirmModal;
+        const statusModal = hostComponent.status as StatusModal;
+
+        // Estado de body com bloqueio de rolagem, como o Bootstrap real
+        // produz ao abrir um modal (classe modal-open + backdrop).
+        document.body.classList.add('modal-open');
+        const backdrop = document.createElement('div');
+        backdrop.className = 'modal-backdrop fade show';
+        document.body.appendChild(backdrop);
+
+        // 1) Abrir e 2) iniciar o fechamento autorizado (hide.bs.modal →
+        //    serial de fechamento pendente; o fake assíncrono NÃO emite o
+        //    hidden — a transição do Bootstrap está em andamento).
+        confirmModal.open();
+        hostComponent.pend.set(true);
+        fixture.detectChanges();
+        hostComponent.pend.set(false);
+        confirmModal.close();
+        confirmElement.dispatchEvent(new Event('hide.bs.modal', { cancelable: true, bubbles: true }));
+        expect(calls).toEqual(['show', 'hide']);
+
+        // 3) Abertura do modal posterior agendada durante o fechamento.
+        statusModal.open('Sucesso', 'Registro excluído.');
+
+        // 4) Regressão (pendência 2): o Angular DESTRÓI o componente no
+        //    meio da transição — antes do hidden.bs.modal. O dispose
+        //    coordenado com o ciclo de vida não pode lançar exceção e deve
+        //    limpar os recursos do body (rolagem restaurada).
+        expect(() => fixture.destroy()).not.toThrow();
+        expect(document.body.classList.contains('modal-open')).toBeFalse();
+        expect(document.querySelector('.modal-backdrop')).toBeNull();
+
+        // 5) A destruição recuperou a fila: o modal posterior abre — uma
+        //    única vez.
+        expect(calls.filter((c) => c === 'show').length).toBe(2);
+        expect(statusModal.visivel()).toBeTrue();
+
+        // Cleanup do estado de body para os próximos testes.
+        document.body.classList.remove('modal-open');
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
     it('tentativa de fechamento do usuário cancelada durante pending não segura a fila', () => {
       const confirmElement = (fixture.nativeElement as HTMLElement)
         .querySelector('app-confirm-modal .modal.fade') as HTMLElement;

@@ -485,5 +485,87 @@ describe('NotesService', () => {
       expect(service.notes()[0].lida).toBeFalse();
       expect(service.notes()[0].raw.status).toBe('OPEN');
     });
+
+    it('resposta antiga do aluno A não apaga as notas atuais do aluno B: não emite next e não toca o cache', () => {
+      // 1. GET antiga do aluno 1 em voo (ainda não respondida).
+      const stale = service.list(1);
+      let staleEmitted = false;
+      stale.subscribe(() => (staleEmitted = true));
+
+      // 2. Nova carga do aluno 2 responde com suas notas.
+      service.list(2).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/2`).flush([notaOpen(20, 2)]);
+      expect(service.notes().map((n) => n.id)).toEqual([20]);
+
+      // 3. A GET antiga do aluno 1 responde agora (geração obsoleta).
+      const staleRequest = httpMock.expectOne(`${api_service}/notes/student/1`);
+      staleRequest.flush([notaOpen(10, 1)]);
+
+      // 4. Regressão (pendência 1): a resposta descartada NÃO emite next —
+      //    o valor inválido nunca chega ao consumidor.
+      expect(staleEmitted).toBeFalse();
+      // 5. E não apaga as anotações atuais do aluno B.
+      expect(service.notes().map((n) => n.id)).toEqual([20]);
+    });
+
+    it('resposta vazia VÁLIDA (mesma geração) limpa a lista normalmente', () => {
+      // 1. Carrega o aluno 1 com uma nota.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+      expect(service.notes().length).toBe(1);
+
+      // 2. Nova carga do MESMO aluno (geração vigente) retorna lista vazia:
+      //    é um resultado legítimo — não descarte — e limpa a lista.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([]);
+      expect(service.notes()).toEqual([]);
+    });
+
+    it('chamar list() sem subscribe não invalide uma GET em andamento', () => {
+      // 1. GET do aluno 1 em voo (inscrita, ainda não respondida).
+      service.list(1).subscribe();
+      const inFlight = httpMock.expectOne(`${api_service}/notes/student/1`);
+
+      // 2. Uma segunda leitura é CHAMADA mas NUNCA inscrita: a criação do
+      //    Observable não pode ter efeitos — a geração da leitura em voo
+      //    permanece válida.
+      service.list(2);
+
+      // 3. A resposta em voo é aplicada normalmente (não foi descartada).
+      inFlight.flush([notaOpen(10, 1)]);
+      expect(service.notes().map((n) => n.id)).toEqual([10]);
+    });
+
+    it('inscrições independentes no MESMO Observable capturam revisões próprias', () => {
+      // 1. Carrega o aluno 1 com nota 10.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
+
+      // 2. UM Observable, duas inscrições espalhadas no tempo: a primeira é
+      //    criada e inscrita ANTES do PATCH; a segunda, DEPOIS da
+      //    confirmação (cada inscrição captura a revisão vigente no seu
+      //    próprio momento de início).
+      const observable = service.list(1);
+      observable.subscribe();
+      const firstRequest = httpMock.expectOne(`${api_service}/notes/student/1`);
+
+      service.setStatus(notaOpen(10, 1), 'RESOLVED').subscribe();
+      httpMock.expectOne(`${api_service}/notes/10`).flush(null);
+
+      observable.subscribe();
+      const secondRequest = httpMock.expectOne(`${api_service}/notes/student/1`);
+
+      // 3. A primeira inscrição (pré-PATCH) é obsoleta: a escrita
+      //    confirmada prevalece sobre o DTO divergente.
+      firstRequest.flush([notaOpen(10, 1)]);
+      expect(service.notes()[0].lida).toBeTrue();
+      expect(service.notes()[0].raw.status).toBe('RESOLVED');
+
+      // 4. A segunda inscrição (pós-PATCH) é legítima: aceita o estado
+      //    divergente do servidor.
+      secondRequest.flush([notaOpen(10, 1)]);
+      expect(service.notes()[0].lida).toBeFalse();
+      expect(service.notes()[0].raw.status).toBe('OPEN');
+    });
   });
 });

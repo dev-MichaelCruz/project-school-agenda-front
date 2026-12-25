@@ -96,6 +96,14 @@ export class StatusModal implements AfterViewInit, OnDestroy {
 
   private modalInstance: BootstrapModalLike | null = null;
 
+  /**
+   * Recursos do body (backdrop e bloqueio de rolagem) criados pelo
+   * Bootstrap para ESTE modal. São coordenados na destruição: o
+   * `dispose()` da instância não garante essa limpeza quando a transição
+   * de fechamento está em andamento.
+   */
+  private bodyResources: HTMLElement[] = [];
+
   /** Cancelamento de abertura agendada (se o componente for destruído). */
   private cancelScheduledOpen?: () => void;
 
@@ -124,8 +132,46 @@ export class StatusModal implements AfterViewInit, OnDestroy {
           beginModalClosing(element);
           return;
         }
+        if (phase === 'disposed') {
+          // Destruição durante uma transição do Bootstrap em andamento: o
+          // hidden nunca chegará. A limpeza dos recursos do body é
+          // coordenada aqui (após o dispose da instância) e a fila é
+          // liberada pelo evento disposed — sem este caminho, um
+          // componente destruído no meio do fechamento deixaria o body com
+          // a rolagem bloqueada.
+          this.cleanupBodyResources();
+          return;
+        }
         this.visivel.set(false);
       });
+  }
+
+  /** Registra os recursos do body criados pelo Bootstrap na abertura. */
+  private captureBodyResources(): void {
+    this.bodyResources = Array.from(
+      document.body.querySelectorAll<HTMLElement>('.modal-backdrop'),
+    );
+    if (document.body.classList.contains('modal-open')) {
+      this.bodyResources.push(document.body);
+    }
+  }
+
+  /**
+   * Remove SOMENTE os recursos do body criados para este modal (backdrops
+   * registrados na abertura e o bloqueio de rolagem). Não limpa o body de
+   * forma indiscriminada: outros modais abertos mantêm seus recursos.
+   */
+  private cleanupBodyResources(): void {
+    for (const resource of this.bodyResources) {
+      if (resource === document.body) {
+        document.body.classList.remove('modal-open');
+        document.body.style.removeProperty('overflow');
+        document.body.style.removeProperty('padding-right');
+      } else {
+        resource.remove();
+      }
+    }
+    this.bodyResources = [];
   }
 
   /** Abre o modal com título e mensagem, respeitando a fila de fechamento. */
@@ -146,6 +192,9 @@ export class StatusModal implements AfterViewInit, OnDestroy {
       this.cancelScheduledOpen = undefined;
       this.visivel.set(true);
       this.modalInstance?.show();
+      // Recursos do body (backdrop/bloqueio de rolagem) já criados pelo
+      // show(): registrados para coordenação na destruição.
+      this.captureBodyResources();
       sincrono = true;
     });
     if (sincrono) {
@@ -190,6 +239,10 @@ export class StatusModal implements AfterViewInit, OnDestroy {
     // Dispose da instância: remove backdrop e classes do body deste modal
     // sem afetar outros modais que possam estar abertos.
     this.modalInstance?.dispose();
+    // Destruição coordenada com o ciclo de vida: o evento disposed permite
+    // que o observer finalize a limpeza dos recursos do body deste modal
+    // (necessária quando o dispose ocorre no meio de uma transição, em que
+    // o hidden nunca chega) e libere a fila de fechamento do serial.
     dispatchModalDisposed(this.modalElement.nativeElement);
   }
 }
