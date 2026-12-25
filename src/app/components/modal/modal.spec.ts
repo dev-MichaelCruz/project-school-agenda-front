@@ -54,6 +54,123 @@ describe('Modais compartilhados — sequência real', () => {
     resetClosingSerial();
   });
 
+  describe('sequenciamento com fechamento assíncrono controlado pelo teste', () => {
+    /**
+     * Fake Bootstrap ASSÍNCRONO: o hide() dispara hide.bs.modal cancelável e
+     * NUNCA emite hidden.bs.modal automaticamente — o teste controla quando
+     * o hidden chega (como uma animação real com duração). É este fake que
+     * expõe a regressão de sequenciamento: com ele, o fechamento autorizado
+     * precisa entrar na coordenação (beginModalClosing) para que o modal
+     * sucessor aguarde o hidden do anterior.
+     */
+    function installAsyncFakeBootstrap(): void {
+      calls = [];
+      class AsyncFakeModal {
+        private readonly element: HTMLElement;
+        constructor(element: HTMLElement) {
+          this.element = element;
+        }
+        show(): void { calls.push('show'); }
+        hide(): void {
+          calls.push('hide');
+          const evt = new Event('hide.bs.modal', { cancelable: true, bubbles: true });
+          this.element.dispatchEvent(evt);
+          // Assíncrono: hidden NUNCA é emitido automaticamente — o teste o
+          // dispara manualmente via element.dispatchEvent.
+        }
+        dispose(): void { calls.push('dispose'); }
+        on(): void { /* eventos são simulados via dispatch no elemento */ }
+        off(): void { /*idem*/ }
+      }
+      (globalThis as { bootstrap?: unknown }).bootstrap = { Modal: AsyncFakeModal } as unknown as BootstrapGlobal;
+    }
+
+    let fixture: ComponentFixture<HostComponent>;
+
+    @Component({
+      imports: [ConfirmModal, StatusModal],
+      template: `
+        <app-confirm-modal #confirm [pending]="pending()">Fechar o registro?</app-confirm-modal>
+        <app-status-modal #status />
+      `,
+    })
+    class HostComponent {
+      readonly pend = signal(false);
+      pending = () => this.pend();
+
+      @ViewChild('confirm', { static: true }) confirm?: ConfirmModal;
+      @ViewChild('status', { static: true }) status?: StatusModal;
+    }
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        imports: [HostComponent],
+        providers: [provideZonelessChangeDetection()],
+      }).compileComponents();
+
+      installAsyncFakeBootstrap();
+      fixture = TestBed.createComponent(HostComponent);
+      fixture.detectChanges();
+    });
+
+    it('fechamento autorizado assíncrono: status.show só após hidden.bs.modal da confirmação', () => {
+      const confirmElement = (fixture.nativeElement as HTMLElement)
+        .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+      const hostComponent = fixture.componentInstance;
+      const confirmModal = hostComponent.confirm as ConfirmModal;
+      const statusModal = hostComponent.status as StatusModal;
+
+      // 1) confirm.show
+      confirmModal.open();
+      expect(calls).toEqual(['show']);
+
+      // 2) confirm.hide — close() programático AUTORIZADO (sem pending:
+      //    o bloqueio de pending não se aplica aqui; a autorização é o que
+      //    o close() sempre coloca).
+      hostComponent.pend.set(true);
+      fixture.detectChanges();
+      hostComponent.pend.set(false);
+      confirmModal.close();
+      expect(calls).toEqual(['show', 'hide']);
+
+      // 3) O fake assíncrono NÃO emitiu hidden. O fechamento autorizado deve
+      //    ter entrado na coordenação (serial pendente): o modal de sucesso
+      //    NÃO pode abrir ainda.
+      statusModal.open('Sucesso', 'Registro excluído.');
+      expect(calls).toEqual(['show', 'hide']);
+      expect(statusModal.visivel()).toBeFalse();
+
+      // 4) hidden.bs.modal da confirmação chega: SÓ AGORA o sucesso abre.
+      confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
+      expect(calls).toEqual(['show', 'hide', 'show']);
+      expect(statusModal.visivel()).toBeTrue();
+    });
+
+    it('tentativa de fechamento do usuário cancelada durante pending não segura a fila', () => {
+      const confirmElement = (fixture.nativeElement as HTMLElement)
+        .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+      const hostComponent = fixture.componentInstance;
+      const confirmModal = hostComponent.confirm as ConfirmModal;
+      const statusModal = hostComponent.status as StatusModal;
+
+      confirmModal.open();
+      hostComponent.pend.set(true);
+      fixture.detectChanges();
+
+      // Usuário tenta fechar durante pending: a diretiva CANCELA o hide
+      // (defaultPrevented === true). Um hide cancelado não inicia a fila —
+      // a abertura do modal de sucesso não pode ficar retida por ele.
+      const hideEvent = new Event('hide.bs.modal', { cancelable: true, bubbles: true });
+      confirmElement.dispatchEvent(hideEvent);
+      expect(hideEvent.defaultPrevented).toBeTrue();
+
+      statusModal.open('Sucesso', 'Operação independente.');
+      expect(calls).toEqual(['show', 'show']);
+      expect(statusModal.visivel()).toBeTrue();
+      expect(confirmModal.visivel()).toBeTrue(); // modal de confirmação permanece aberto
+    });
+  });
+
   describe('sequência confirmar → sucesso em gerenciar-turmas', () => {
     let fixture: ComponentFixture<HostComponent>;
 

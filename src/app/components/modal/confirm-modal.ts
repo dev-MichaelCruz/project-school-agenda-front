@@ -20,6 +20,7 @@ import {
   consumeAuthorizedClose,
   createBootstrapModal,
   dispatchModalDisposed,
+  hasAuthorizedClose,
   markAuthorizedClose,
   modalLifecycleEvents,
   scheduleWhenModalsReady,
@@ -146,22 +147,22 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
 
     // Coordenação por fases do serial de fechamento:
     // - `hide.bs.modal` → inicia o fechamento (beginModalClosing marca o
-    //   serial como pendente ANTES da animação terminar), exceto quando o
-    //   fechamento é AUTORIZADO (marca no elemento): esse conclui de
-    //   imediato e não segura a fila para modal sucessor;
+    //   serial como pendente ANTES da animação terminar). Isso vale para
+    //   TODOS os fechamentos efetivamente não cancelados, INCLUSIVE o
+    //   programático autorizado: a autorização apenas permite que o evento
+    //   ULTRAPASSE o bloqueio de pending — ela não dispensa a coordenação
+    //   do ciclo de vida (sem isso, o modal sucessor abriria antes do
+    //   hidden deste, exibindo dois modais simultaneamente).
     // - `hidden.bs.modal` → sincroniza a visibilidade; a liberação da fila
     //   é feita pelo serial no mesmo evento hidden deste elemento.
+    // A marca de autorização é consumida aqui para não interferir em hides
+    // posteriores — consumir não interrompe a coordenação em andamento.
     // Listeners por elemento: o ciclo de outro modal nunca interfere.
     modalLifecycleEvents(element)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((phase) => {
         if (phase === 'hide') {
-          // Fechamento autorizado (close() programático após sucesso) não
-          // entra na fila de fechamento: a abertura do modal de sucesso não
-          // precisa esperar a animação da confirmação.
-          if (consumeAuthorizedClose(element)) {
-            return;
-          }
+          consumeAuthorizedClose(element);
           beginModalClosing(element);
           return;
         }
@@ -205,8 +206,10 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
    * - a diretiva `appAccessibleModal` consulta a marca e NÃO cancela o
    *   `hide.bs.modal`, mesmo com `pending=true` ainda propagado (o input
    *   não atualizou neste tick);
-   * - o `hide.bs.modal` do componente consome a marca e NÃO abre a fila de
-   *   fechamento — a abertura do modal de sucesso não é retida.
+   * - o `hide.bs.modal` do componente consome a marca e ENTRA na fila de
+   *   fechamento (beginModalClosing): a coordenação do ciclo de vida vale
+   *   para todo fechamento não cancelado — a autorização apenas permite
+   *   que o evento ultrapasse o bloqueio, não dispensa o `hidden`.
    *
    * O bloqueio de fechamento do usuário (ESC, backdrop, X, Cancelar)
    * permanece exclusivo da diretiva via `fecharBloqueado`: esses caminhos
@@ -219,8 +222,17 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
       return;
     }
 
-    markAuthorizedClose(this.modalElement.nativeElement);
+    const element = this.modalElement.nativeElement;
+    markAuthorizedClose(element);
     this.modalInstance?.hide();
+
+    // Rede de segurança: se o hide() não produziu o evento
+    // hide.bs.modal (instância já invisível, por exemplo), a marca não
+    // seria consumida pelo listener e permaneceria ativa no elemento — o
+    // que abriria caminho para um fechamento não autorizado futuro.
+    if (hasAuthorizedClose(element)) {
+      consumeAuthorizedClose(element);
+    }
   }
 
   ngOnDestroy(): void {

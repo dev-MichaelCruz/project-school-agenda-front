@@ -18,6 +18,7 @@ import {
   consumeAuthorizedClose,
   createBootstrapModal,
   dispatchModalDisposed,
+  hasAuthorizedClose,
   markAuthorizedClose,
   modalLifecycleEvents,
   scheduleWhenModalsReady,
@@ -106,20 +107,20 @@ export class StatusModal implements AfterViewInit, OnDestroy {
 
     // Coordenação por fases do serial de fechamento:
     // - `hide.bs.modal` → inicia o fechamento (beginModalClosing marca o
-    //   serial como pendente ANTES da animação terminar), exceto quando o
-    //   fechamento é AUTORIZADO (marca no elemento): esse não entra na fila;
+    //   serial como pendente ANTES da animação terminar). Todo fechamento
+    //   efetivamente não cancelado entra na coordenação, inclusive o
+    //   programático: a autorização apenas permite que o evento ULTRAPASSE
+    //   o bloqueio — não dispensa a coordenação do ciclo de vida.
     // - `hidden.bs.modal` → sincroniza a visibilidade; a liberação da fila
     //   é feita pelo serial no mesmo evento hidden deste elemento.
+    // A marca de autorização é consumida aqui para não interferir em hides
+    // posteriores — consumir não interrompe a coordenação em andamento.
     // Listeners por elemento: o ciclo de outro modal nunca interfere.
     modalLifecycleEvents(element)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((phase) => {
         if (phase === 'hide') {
-          // Fechamento autorizado (close() programático) não segura a fila:
-          // nenhuma abertura posterior precisa esperar sua animação.
-          if (consumeAuthorizedClose(element)) {
-            return;
-          }
+          consumeAuthorizedClose(element);
           beginModalClosing(element);
           return;
         }
@@ -157,9 +158,10 @@ export class StatusModal implements AfterViewInit, OnDestroy {
    * chamado antes de show() disparar), cancela o agendamento em vez de
    * chamar hide() em um modal que nunca abriu.
    *
-   * O fechamento programático é marcado como AUTORIZADO no elemento: o
-   * `hide.bs.modal` resultante não entra na fila de fechamento (nenhuma
-   * abertura posterior é retida pela animação deste modal).
+   * O fechamento programático é marcado como AUTORIZADO no elemento: a
+   * marca permite que o `hide.bs.modal` resultante ultrapasse o bloqueio
+   * de pendência propagado pela diretiva, mas o fechamento AINDA passa
+   * pela coordenação do ciclo de vida (beginModalClosing).
    */
   close(): void {
     if (this.cancelScheduledOpen) {
@@ -168,8 +170,17 @@ export class StatusModal implements AfterViewInit, OnDestroy {
       return;
     }
 
-    markAuthorizedClose(this.modalElement.nativeElement);
+    const element = this.modalElement.nativeElement;
+    markAuthorizedClose(element);
     this.modalInstance?.hide();
+
+    // Rede de segurança: se o hide() não produziu o evento
+    // hide.bs.modal, a marca não seria consumida pelo listener e
+    // permaneceria ativa — abriria caminho para um fechamento não
+    // autorizado futuro.
+    if (hasAuthorizedClose(element)) {
+      consumeAuthorizedClose(element);
+    }
   }
 
   ngOnDestroy(): void {

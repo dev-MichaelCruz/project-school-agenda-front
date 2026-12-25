@@ -185,11 +185,12 @@ describe('NotesService', () => {
 
   describe('concorrência GET × PATCH (escrita confirmada tem prioridade)', () => {
     /**
-     * Garante isolamento entre casos: o Map `confirmedWrites` é singleton de
-     * módulo e sobrevive entre testes. Uma entrada confirmada de um caso
-     * anterior (ex.: PATCH sem syncStatus ou sem GET posterior) vazaria para
-     * os próximos e distorceria as asserções. `clearCache()` zera o Map e o
-     * cache — chamado antes de cada caso para começar do estado real.
+     * Garante isolamento entre casos: o Map `confirmedWrites` é um campo
+     * PRIVADO da instância do serviço e persiste entre os testes do caso de
+     * teste. Uma entrada confirmada de um caso anterior (ex.: PATCH sem
+     * syncStatus ou sem GET posterior) vazaria para os próximos e distorceria
+     * as asserções. `clearCache()` zera o Map e o cache — chamado antes de
+     * cada caso para começar do estado real.
      */
     beforeEach(() => {
       service.clearCache();

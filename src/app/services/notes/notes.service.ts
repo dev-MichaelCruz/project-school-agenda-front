@@ -13,17 +13,24 @@ const NOTE_DEFAULT_TYPE = 'BEHAVIOR';
  * Registro de escrita confirmada por anotação.
  *
  * Quando um PATCH (setStatus) chega com sucesso, o status é registrado aqui
- * e o cache é sincronizado. Uma GET obsoleta (iniciada antes da escrita)
- * nunca pode desfazer localmente uma escrita confirmada pelo servidor: ao
- * APLICAR a resposta ao cache (no momento da resposta, não da emissão), a
- * entrada registrada tem prioridade sobre o dado antigo do DTO.
+ * (campo PRIVADO da instância do serviço — nada compartilhado entre
+ * instâncias/testes) com duas âncoras de conciliação:
  *
- * As entradas acumulam-se por anotação e são removidas apenas quando uma
- * leitura aplicada ao cache confirma o status registrado (a resposta já
- * reflete a escrita ou o servidor revertido), ou quando o cache é
- * invalidado (clearCache / troca de sessão).
+ * - `studentId`: aluno dono da nota no momento da escrita (do DTO quando
+ *   disponível). A escrita só é aplicada a respostas do mesmo aluno —
+ *   isolamento entre alunos sem depender de posse pré-registrada.
+ *
+ * Semântica consolidada (rodada 5): a escrita confirmada tem prioridade
+ * sobre QUALQUER leitura cujo DTO não reflita o estado registrado — o DTO
+ * divergente é reconciliado com a escrita (a resposta pode ser snapshot
+ * antigo, obsoleta ou revertida). O registro é removido quando uma leitura
+ * aplicada traz DTO já confirmatório (status igual ao registrado) ou quando
+ * o cache é invalidado (clearCache / troca de sessão).
  */
-const confirmedWrites = new Map<number, 'OPEN' | 'RESOLVED'>();
+interface ConfirmedWrite {
+  readonly status: 'OPEN' | 'RESOLVED';
+  readonly studentId: number | null;
+}
 
 @Injectable({ providedIn: 'root' })
 export class NotesService {
@@ -35,41 +42,70 @@ export class NotesService {
 
   readonly notes = this._notes.asReadonly();
 
-/** Aluno dono da lista atual do cache (isolamento de respostas). */
+  /** Aluno dono da lista atual do cache (isolamento de respostas). */
   private cachedStudentId: number | null = null;
 
-  /** Rastreia o aluno dono de cada nota carregada (isolamento entre alunos). */
+  /**
+   * Escritas confirmadas (PATCH com sucesso) pendentes de reconciliação
+   * com o servidor. Campo PRIVADO da instância: o estado não vaza entre
+   * instâncias/testes e a limpeza é um único ponto (clearCache).
+   */
+  private readonly confirmedWrites = new Map<number, ConfirmedWrite>();
+
+  /** Dono de cada nota no cache: noteId → studentId da última resposta vista. */
   private readonly noteOwner = new Map<number, number>();
+
+  /**
+   * Geração do cache: incrementada a cada carga iniciada E a cada clearCache.
+   * Leituras em voo capturam a geração no início; no momento da aplicação ao
+   * cache, se a geração mudou (nova carga ou clearCache), a resposta é
+   * obsoleta e não repopula o estado — sem nunca descarte respostas válidas
+   * (o contador só é modificado por eventos reais, não por valor inicial).
+   */
+  private cacheGeneration = 0;
 
   /** Notes of a student. */
   list(studentId: number): Observable<Note[]> {
     const originToken = currentSessionToken();
+    // Geração capturada no início da leitura: se mudar antes da aplicação
+    // (nova carga ou clearCache), a resposta é obsoleta e descartada.
+    const generation = ++this.cacheGeneration;
+
     return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
       discardIfStaleSession(originToken),
       map((list: NoteDTO[]) => list.map((item) => this.toNote(item))),
-      // Registra o aluno desta resposta e a posse das notas ANTES de resolver
-      // a prioridade da escrita confirmada, para que applyConfirmedWrite
-      // saiba se a entrada do Map pertence ao aluno desta resposta
-      // (isolamento entre alunos).
+      // A posse das notas vem do DTO RESPOSTO (a resposta é a fonte da
+      // verdade da posse) — registrada no momento da aplicação, nunca antes
+      // de qualquer validação.
       tap((notes) => {
+        // clearCache/troca de carga durante o voo torna esta geração
+        // obsoleta: não repopula o cache limpo.
+        if (generation !== this.cacheGeneration) return;
+
         this.cachedStudentId = studentId;
         for (const note of notes) {
-          this.noteOwner.set(note.id, studentId);
+          this.noteOwner.set(note.id, note.raw.studentId ?? studentId);
         }
       }),
       // Prioridade da escrita confirmada resolvida NO MOMENTO DA RESPOSTA:
-      // um PATCH confirmado durante o voo desta GET (ou antes dela responder)
-      // mantém seu status mesmo se o DTO veio com o estado antigo.
+      // leituras cujo DTO não reflete a escrita registrada são reconciliadas
+      // com a escrita confirmada.
       map((notes) => notes.map((note) => this.applyConfirmedWrite(note))),
-      tap((notes) => this._notes.set(notes)),
+      tap((notes) => {
+        if (generation !== this.cacheGeneration) return;
+        this._notes.set(notes);
+      }),
     );
   }
 
   /** Invalida o cache (logout / troca de usuário). */
   clearCache(): void {
-    confirmedWrites.clear();
+    this.confirmedWrites.clear();
     this.cachedStudentId = null;
     this.noteOwner.clear();
+    // Geração incrementada: leituras em voo iniciadas antes da invalidação
+    // são descartadas na aplicação ao cache (guardas nos taps).
+    this.cacheGeneration++;
     this._notes.set([]);
   }
 
@@ -95,11 +131,23 @@ export class NotesService {
   }
 
   /**
-   * Atualiza o status de uma anotação (aberta/resolvida). Em sucesso,
-   * registra a escrita confirmada (prioridade sobre leituras obsoletas em
-   * voo) — o consumidor decide quando e como sincronizar o cache.
+   * Atualiza o status de uma anotação (aberta/resolvida). A sincronização
+   * do cache é RESPONSABILIDADE CENTRAL do serviço: em sucesso, o status é
+   * aplicado imutavelmente ao signal local E registrado como escrita
+   * confirmada (prioridade sobre leituras obsoletas em voo). O consumidor
+   * não precisa — nem pode — remover a proteção: ela é resolvida pelo
+   * próprio serviço quando uma leitura confirma/vence o registro ou o cache
+   * é invalidado.
+   *
+   * Guardas de sessão: a sessão é capturada na ORIGEM da operação; se o
+   * token mudou no momento da resposta (logout/troca de sessão), os efeitos
+   * locais (registro e sincronização do cache) NÃO ocorrem — uma escrita de
+   * sessão antiga nunca repopula o estado de outra sessão.
    */
   setStatus(note: NoteDTO, status: 'OPEN' | 'RESOLVED'): Observable<void> {
+    const originToken = currentSessionToken();
+    const studentId = note.studentId ?? null;
+
     return this.http.patch<void>(`${this.baseUrl}/notes/${note.id}`, {
       title: note.title,
       content: note.content,
@@ -107,19 +155,27 @@ export class NotesService {
       visibleToResponsible: note.visibleToResponsible,
       status,
     }).pipe(
+      discardIfStaleSession(originToken),
       tap(() => {
-        // Registro no sucesso do PATCH: uma leitura obsoleta que responder
-        // em seguida não desfaz esta escrita no cache (applyConfirmedWrite).
-        confirmedWrites.set(note.id, status);
+        // Escrita confirmada: registrada com o dono da nota para
+        // isolamento entre alunos.
+        this.confirmedWrites.set(note.id, { status, studentId });
+        // Sincronização centralizada do cache: o signal local reflete a
+        // escrita de forma imutável, sem participação do componente.
+        this.syncStatus(note.id, status);
       }),
     );
   }
 
   /**
    * Sincroniza o status de uma anotação no cache LOCAL de forma imutável.
-   * Usado após uma escrita bem-sucedida para que a lista reflita o novo
-   * estado mesmo sem recarregar do servidor — a escrita não é cancelada
-   * quando o usuário fecha o detalhe, então o cache precisa acompanhar.
+   * Chamado centralmente pelo serviço no sucesso do `setStatus` (o
+   * consumidor não precisa chamá-lo). Atualiza APENAS o signal — a proteção
+   * de leituras obsoletas (confirmedWrites) NÃO é removida aqui: removê-la
+   * neste ponto eliminaria a prioridade da escrita antes que uma GET
+   * obsoleta em voo responda, desfazendo a escrita no cache. A remoção
+   * pertence a `applyConfirmedWrite` (leitura que confirma ou vence o
+   * registro) e a `clearCache` (invalidação total).
    */
   syncStatus(noteId: number, status: 'OPEN' | 'RESOLVED'): void {
     this._notes.update((notes) =>
@@ -129,39 +185,42 @@ export class NotesService {
           : note,
       ),
     );
-    // Se a lista em cache pertence ao aluno dono desta escrita, a entrada
-    // confirmada foi satisfeita — pode ser removida. Para outro aluno, a
-    // entrada permanece: uma GET obsoleta daquele aluno ainda precisa dela.
-    const confirmed = confirmedWrites.get(noteId);
-    if (confirmed === status) confirmedWrites.delete(noteId);
   }
 
   /**
    * Aplica a prioridade de uma escrita confirmada sobre uma nota vinda de
-   * uma leitura (GET). Se há registro de escrita confirmada para a nota e a
-   * nota pertence ao aluno da lista em cache, o status registrado vence o
-   * DTO — uma resposta obsoleta nunca desfaz localmente uma escrita
-   * confirmada pelo servidor. A posse é registrada em noteOwner antes desta
-   * chamada, então a verificação usa o estado já atualizado.
+   * uma leitura (GET). Semântica consolidada (rodada 5): a escrita vence
+   * QUALQUER leitura cujo DTO não reflita o estado registrado — o DTO
+   * divergente (snapshot antigo, obsoleto ou revertido) é reconciliado com
+   * a escrita. O registro é removido quando a resposta já traz o DTO
+   * confirmatório (status igual) ou quando o cache é invalidado.
    */
   private applyConfirmedWrite(note: Note): Note {
-    const status = confirmedWrites.get(note.id);
-    if (!status) return note;
+    const write = this.confirmedWrites.get(note.id);
+    if (!write) return note;
 
-    // Isolamento entre alunos: só aplica a entrada confirmada se a nota
-    // pertence ao aluno cujo GET está respondendo agora.
-    if (this.noteOwner.get(note.id) !== this.cachedStudentId) {
-      return note;
+    // Isolamento entre alunos: a escrita só é aplicada a uma resposta cujo
+    // DTO pertence ao mesmo aluno da escrita. Sem studentId no DTO, a posse
+    // é verificada pelo registro da resposta em noteOwner.
+    const ownerFromDto = note.raw.studentId ?? null;
+    if (write.studentId !== null) {
+      if (ownerFromDto !== null && ownerFromDto !== write.studentId) return note;
+      if (ownerFromDto === null && this.cachedStudentId !== null && this.cachedStudentId !== write.studentId) {
+        return note;
+      }
     }
 
     // A resposta já reflete a escrita confirmada: o registro cumpriu seu
     // papel e pode ser removido (evita crescimento indefinido do Map).
-    if (note.raw.status === status) {
-      confirmedWrites.delete(note.id);
+    if (note.raw.status === write.status) {
+      this.confirmedWrites.delete(note.id);
       return note;
     }
 
-    return { ...note, lida: status === 'RESOLVED', raw: { ...note.raw, status } };
+    // DTO divergente da escrita confirmada: a escrita vence e é aplicada
+    // sobre a resposta (a proteção persiste até uma confirmação do aluno
+    // dono — semântica consolidada na rodada 5).
+    return { ...note, lida: write.status === 'RESOLVED', raw: { ...note.raw, status: write.status } };
   }
 
   /** Ponto único de conversão DTO → model do app. */

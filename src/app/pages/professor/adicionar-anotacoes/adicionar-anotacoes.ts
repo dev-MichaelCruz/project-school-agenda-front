@@ -210,8 +210,16 @@ export class AdicionarAnotacoes {
   selecionarTurma(turma: Classroom): void {
     this.turmaSelecionada.set(turma);
     this.alunoSelecionado.set(null);
-    this.estadoAlunos.set('loading');
 
+    // Estado de loading já na entrada da seleção: o feedback é visível
+    // imediatamente entre a seleção da turma e a resposta dos alunos.
+    this.estadoAlunos.set('loading');
+    // Avança para a etapa de alunos AGORA (mesmo padrão da correção de
+    // visualizar-anotações): a tela exibe o feedback de carregamento
+    // durante o voo da requisição — antes, a etapa só avançava no sucesso
+    // e o usuário ficava sem feedback na turma até a resposta.
+    this.etapa.set('aluno');
+    focusMainHeading();
     // switchMap: uma nova seleção cancela a requisição obsoleta anterior.
     this.carregarAlunos$.next(turma.id);
   }

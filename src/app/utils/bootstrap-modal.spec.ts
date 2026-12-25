@@ -203,6 +203,135 @@ describe('bootstrap-modal', () => {
       element.dispatchEvent(new Event('hidden.bs.modal'));
       expect(executed2).toBeTrue();
     });
+
+    it('fechamento de OUTRO elemento remove listener e timer do elemento anterior (sem órfãos)', () => {
+      const elementA = document.createElement('div');
+      const elementB = document.createElement('div');
+      document.body.append(elementA, elementB);
+      try {
+        // Contagem de remoções DO LISTENER DO SERIAL no elemento A: o serial
+        // registra um listener no begin; a substituição por um fechamento de
+        // OUTRO elemento DEVE removê-lo (sem correção, o listener de A fica
+        // órfão). O monkey-patch captura o listener registrado para contar
+        // apenas as remoções dele (a chamada no-op do próprio begin é ignorada).
+        let removedA = 0;
+        let serialListener: EventListenerOrEventListenerObject | null = null;
+        const originalAdd = elementA.addEventListener.bind(elementA);
+        const originalRemove = elementA.removeEventListener.bind(elementA);
+        elementA.addEventListener = ((
+          type: string,
+          listener: EventListenerOrEventListenerObject,
+          options?: boolean | AddEventListenerOptions,
+        ) => {
+          if (type === 'hidden.bs.modal') serialListener = listener;
+          originalAdd(type, listener, options);
+        }) as typeof elementA.addEventListener;
+        elementA.removeEventListener = ((
+          type: string,
+          listener: EventListenerOrEventListenerObject,
+          options?: boolean | AddEventListenerOptions,
+        ) => {
+          if (type === 'hidden.bs.modal' && listener === serialListener) removedA++;
+          originalRemove(type, listener, options);
+        }) as typeof elementA.removeEventListener;
+
+        beginModalClosing(elementA);
+        beginModalClosing(elementB);
+
+        // O listener do serial no elemento anterior foi removido na substituição.
+        expect(removedA).toBe(1);
+
+        // O hidden do elemento anterior NÃO libera a fila do novo elemento.
+        let executed = false;
+        scheduleWhenModalsReady(() => (executed = true));
+        elementA.dispatchEvent(new Event('hidden.bs.modal'));
+        expect(executed).toBeFalse();
+
+        // O hidden do elemento ATUAL libera a fila.
+        elementB.dispatchEvent(new Event('hidden.bs.modal'));
+        expect(executed).toBeTrue();
+      } finally {
+        elementA.remove();
+        elementB.remove();
+      }
+    });
+
+    it('fechamento prolongado (hidden após o timeout de segurança) não gera duplo efeito', () => {
+      jasmine.clock().install();
+      try {
+        beginModalClosing(element);
+
+        // Safety timeout dispara a liberação antes do hidden real.
+        jasmine.clock().tick(400);
+        let executed1 = false;
+        scheduleWhenModalsReady(() => (executed1 = true));
+        expect(executed1).toBeTrue(); // fila já liberada pelo safety
+
+        // O hidden real chega DEPOIS: não pode reabrir pendência nem erro.
+        expect(() => element.dispatchEvent(new Event('hidden.bs.modal'))).not.toThrow();
+
+        // Nova operação após o fechamento prolongado: imediata.
+        let executed2 = false;
+        scheduleWhenModalsReady(() => (executed2 = true));
+        expect(executed2).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('destruição do elemento durante o fechamento: safety libera sem erro e fila volta ao normal', () => {
+      jasmine.clock().install();
+      try {
+        beginModalClosing(element);
+        element.remove(); // destruição: hidden nunca chegará.
+
+        let executed = false;
+        const cancel = scheduleWhenModalsReady(() => (executed = true));
+        expect(executed).toBeFalse();
+
+        // Safety libera a fila; a ação agendada dispara.
+        jasmine.clock().tick(400);
+        expect(executed).toBeTrue();
+
+        // Cancelamento posterior é no-op seguro (ação já disparou).
+        expect(() => cancel()).not.toThrow();
+
+        // Fila livre: nova operação imediata.
+        let executed2 = false;
+        scheduleWhenModalsReady(() => (executed2 = true));
+        expect(executed2).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('fechamentos consecutivos de elementos diferentes: apenas o último mantém pendência', () => {
+      const elementA = document.createElement('div');
+      const elementB = document.createElement('div');
+      document.body.append(elementA, elementB);
+      try {
+        beginModalClosing(elementA);
+        beginModalClosing(elementB); // substitui a pendência de A
+
+        let executed = false;
+        scheduleWhenModalsReady(() => (executed = true));
+        expect(executed).toBeFalse();
+
+        // Hidden de A (órfão) não libera; hidden de B libera exatamente uma vez.
+        elementA.dispatchEvent(new Event('hidden.bs.modal'));
+        expect(executed).toBeFalse();
+        elementB.dispatchEvent(new Event('hidden.bs.modal'));
+        expect(executed).toBeTrue();
+
+        // Segunda operação: imediata (fila livre).
+        let executed2 = false;
+        scheduleWhenModalsReady(() => (executed2 = true));
+        expect(executed2).toBeTrue();
+      } finally {
+        elementA.remove();
+        elementB.remove();
+      }
+    });
   });
 
   describe('modalLifecycleEvents', () => {

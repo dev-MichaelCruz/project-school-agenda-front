@@ -446,9 +446,10 @@ export class VisualizarAnotacoesComponent {
 
     // Contexto capturado ANTES da chamada: a escrita não é cancelada (o
     // servidor pode ter processado), mas seus efeitos de FEEDBACK/navegação
-    // só ocorrem se o contexto de origem ainda for o atual. Os dados (cache)
-    // são sincronizados em todo sucesso — a anotação foi resolvida no
-    // servidor, o cache local precisa acompanhar.
+    // só ocorrem se o contexto de origem ainda for o atual. Os DADOS (cache)
+    // são sincronizados centralmente pelo próprio NotesService no sucesso do
+    // PATCH — a anotação foi resolvida no servidor e o cache local acompanha
+    // sem participação do componente.
     const contexto = { alunoId: aluno.id, notaId: nota.id };
 
     this.notesService
@@ -465,13 +466,9 @@ export class VisualizarAnotacoesComponent {
       .subscribe({
 
         next: () => {
-          // DADOS antes da apresentação: a escrita bem-sucedida atualiza o
-          // cache do service mesmo se o detalhe já foi fechado. Sem essa
-          // sincronização, a anotação permaneceria "não lida" na lista.
-          this.notesService.syncStatus(contexto.notaId, 'RESOLVED');
-
           // FEEDBACK/navegação: só se o contexto de origem ainda for o
           // atual — o sucesso de A nunca abre modal sobre a seleção de B.
+          // Os dados já foram sincronizados pelo service.
           if (!this.contextoAindaValido(contexto)) return;
 
           this.abrirModal(

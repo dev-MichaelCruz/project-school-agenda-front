@@ -41,9 +41,10 @@ export function createBootstrapModal(element: HTMLElement | null): BootstrapModa
  * — porque o signal do pai ainda não propagou neste tick). A marca é colocada
  * no próprio elemento antes de `hide()` e consumida no `hide.bs.modal`:
  * - a diretiva a consulta e NÃO cancela o evento (bloqueio não se aplica);
- * - a serial de fechamento a consome e NÃO abre a fila — um fechamento
- *   autorizado conclui de imediato e nunca segura a abertura de um modal
- *   sucessor.
+ * - a serial de fechamento a consome e ENTRA na coordenação do ciclo de
+ *   vida (`beginModalClosing`) — a autorização apenas dispensa o
+ *   bloqueio, não o `hidden.bs.modal`: um modal sucessor agendado só abre
+ *   depois que este evento hidden é emitido.
  *
  * O fechamento solicitado pelo usuário (ESC, backdrop, X, Cancelar) NÃO
  * coloca a marca: permanece bloqueável pela diretiva durante operações
@@ -110,10 +111,20 @@ const closingSerial: {
  * deste mesmo elemento ou até o timeout de segurança.
  */
 export function beginModalClosing(element: HTMLElement): void {
-  // Fechamento novo substitui eventual pendência anterior do MESMO elemento:
-  // remove listener/timeout antigos para que callbacks obsoletos de um
-  // fechamento anterior nunca liberem a fila do fechamento mais recente.
-  releaseListener(element);
+  // Fechamento novo substitui eventual pendência anterior (do MESMO elemento
+  // ou de OUTRO): remove listener/timeout antigos para que callbacks
+  // obsoletos de um fechamento anterior nunca liberem a fila do fechamento
+  // mais recente — e para não deixar listeners/timers órfãos no elemento
+  // anterior (vazamento se ele for reutilizado ou nunca emitir hidden).
+  if (closingSerial.pending && closingSerial.element && closingSerial.element !== element) {
+    releaseListener(closingSerial.element);
+    clearTimeout(closingSerial.safety);
+    closingSerial.safety = undefined;
+  } else {
+    // Fechamento do MESMO elemento: remove listener antigo (o serial só
+    // guarda uma pendência por vez; o timeout anterior é substituído abaixo).
+    releaseListener(element);
+  }
 
   closingSerial.pending = true;
   closingSerial.element = element;
