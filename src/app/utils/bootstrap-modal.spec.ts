@@ -88,7 +88,7 @@ describe('bootstrap-modal', () => {
       expect(executed).toBeTrue();
     });
 
-    it('adia a ação e a executa no timeout de segurança se hidden nunca vier', () => {
+    it('fechamento prolongado (400ms): a ação permanece retida enquanto o elemento não está destruído', () => {
       jasmine.clock().install();
       try {
         beginModalClosing(element);
@@ -97,9 +97,25 @@ describe('bootstrap-modal', () => {
         scheduleWhenModalsReady(() => (executed = true));
         expect(executed).toBeFalse();
 
-        // Dispara o safety timeout (350ms) sem emitir hidden.
+        // Regressão (rodada 7): o decurso do tempo NÃO autoriza a abertura.
+        // Com o elemento vivo (animação ainda em andamento), mesmo 400ms sem
+        // hidden mantém a ação retida — o hidden do MESMO elemento é o
+        // evento principal de conclusão.
         jasmine.clock().tick(400);
+        expect(executed).toBeFalse();
+
+        // Animação também de 1000ms: continua retida.
+        jasmine.clock().tick(1000);
+        expect(executed).toBeFalse();
+
+        // hidden.bs.modal chega: a ação executa exatamente uma vez.
+        element.dispatchEvent(new Event('hidden.bs.modal'));
         expect(executed).toBeTrue();
+
+        // Novo agendamento após a liberação é IMEDIATO (fila livre).
+        let executed2 = false;
+        scheduleWhenModalsReady(() => (executed2 = true));
+        expect(executed2).toBeTrue();
       } finally {
         jasmine.clock().uninstall();
       }
@@ -125,9 +141,11 @@ describe('bootstrap-modal', () => {
         expect(executed).toBeFalse();
         cancel();
 
-        // Mesmo com hidden e timeout de segurança, a ação cancelada não roda.
+        // Mesmo com hidden e com o tempo de recuperação do serial decorrido
+        // (instância viva → fila retida), a ação cancelada não roda.
         element.dispatchEvent(new Event('hidden.bs.modal'));
         jasmine.clock().tick(400);
+        jasmine.clock().tick(1000);
         expect(executed).toBeFalse();
       } finally {
         jasmine.clock().uninstall();
@@ -166,15 +184,18 @@ describe('bootstrap-modal', () => {
       expect(executed).toBeTrue();
     });
 
-    it('timeout de segurança remove o listener do elemento (cleanup completo)', () => {
+    it('liberação via timeout de segurança remove o listener do elemento (cleanup completo)', () => {
       jasmine.clock().install();
       try {
         beginModalClosing(element);
+        // Destruição explícita: a única situação em que o timeout de
+        // segurança (recuperação de instância abandonada) libera a fila.
+        element.remove();
 
         const spy = jasmine.createSpy('hidden-listener');
         element.addEventListener('hidden.bs.modal', spy);
 
-        // Safety timeout dispara a liberação.
+        // Safety timeout dispara a liberação da instância abandonada.
         jasmine.clock().tick(400);
 
         // O listener do serial foi removido; um hidden posterior não deve
@@ -256,18 +277,25 @@ describe('bootstrap-modal', () => {
       }
     });
 
-    it('fechamento prolongado (hidden após o timeout de segurança) não gera duplo efeito', () => {
+    it('fechamento prolongado followed by hidden: liberação única pelo evento principal, sem duplo efeito', () => {
       jasmine.clock().install();
       try {
         beginModalClosing(element);
 
-        // Safety timeout dispara a liberação antes do hidden real.
+        // Regressão (rodada 7): o tempo decorso NÃO libera a fila — apenas o
+        // hidden do elemento (ou a recuperação de instância destruída).
         jasmine.clock().tick(400);
+        jasmine.clock().tick(1000);
         let executed1 = false;
         scheduleWhenModalsReady(() => (executed1 = true));
-        expect(executed1).toBeTrue(); // fila já liberada pelo safety
+        expect(executed1).toBeFalse(); // animação ainda em andamento
 
-        // O hidden real chega DEPOIS: não pode reabrir pendência nem erro.
+        // O hidden real chega: libera a fila exatamente uma vez.
+        element.dispatchEvent(new Event('hidden.bs.modal'));
+        expect(executed1).toBeTrue();
+
+        // Um segundo hidden (evento duplicado) não pode reabrir pendência
+        // nem disparar a ação agendada novamente.
         expect(() => element.dispatchEvent(new Event('hidden.bs.modal'))).not.toThrow();
 
         // Nova operação após o fechamento prolongado: imediata.
@@ -279,19 +307,47 @@ describe('bootstrap-modal', () => {
       }
     });
 
-    it('destruição do elemento durante o fechamento: safety libera sem erro e fila volta ao normal', () => {
+    it('fechamentos consecutivos do MESMO elemento em tempos diferentes: apenas o hidden atual libera', () => {
+      jasmine.clock().install();
+      try {
+        // Primeiro fechamento do elemento: timer/recuperação próprios.
+        beginModalClosing(element);
+        jasmine.clock().tick(100);
+
+        // Novo fechamento do MESMO elemento: o timer de recuperação do
+        // fechamento anterior é substituído (não libera o estado mais novo).
+        beginModalClosing(element);
+
+        // Um tick longo não libera: nem o timer antigo (substituído) nem o
+        // tempo decorso autorizam a abertura.
+        jasmine.clock().tick(1000);
+        let executed = false;
+        scheduleWhenModalsReady(() => (executed = true));
+        expect(executed).toBeFalse();
+
+        // O hidden do fechamento ATUAL libera a fila.
+        element.dispatchEvent(new Event('hidden.bs.modal'));
+        expect(executed).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('destruição do elemento durante o fechamento: destruição explícita libera sem erro e fila volta ao normal', () => {
       jasmine.clock().install();
       try {
         beginModalClosing(element);
-        element.remove(); // destruição: hidden nunca chegará.
+        // Destruição do componente: dispose + evento disposed (o elemento é
+        // REMOVIDO do DOM pelo Angular) — o hidden nunca chegará.
+        dispatchModalDisposed(element);
+        element.remove();
 
         let executed = false;
         const cancel = scheduleWhenModalsReady(() => (executed = true));
-        expect(executed).toBeFalse();
+        expect(executed).toBeTrue(); // destruição libera imediatamente
 
-        // Safety libera a fila; a ação agendada dispara.
-        jasmine.clock().tick(400);
-        expect(executed).toBeTrue();
+        // O cancelamento posterior é no-op seguro (ação já disparou).
+        expect(() => cancel()).not.toThrow();
 
         // Cancelamento posterior é no-op seguro (ação já disparou).
         expect(() => cancel()).not.toThrow();
@@ -330,6 +386,44 @@ describe('bootstrap-modal', () => {
       } finally {
         elementA.remove();
         elementB.remove();
+      }
+    });
+
+    it('distingue animação em andamento de instância abandonada: destruição libera, tempo decorrido não', () => {
+      jasmine.clock().install();
+      try {
+        // Fechamento do elemento A com destruição: o evento disposed chega
+        // ANTES do tempo de recuperação — a fila é liberada por destruição.
+        beginModalClosing(element);
+        dispatchModalDisposed(element);
+        jasmine.clock().tick(100);
+
+        // Abertura agendada dispara pela liberação por destruição.
+        let executed1 = false;
+        scheduleWhenModalsReady(() => (executed1 = true));
+        expect(executed1).toBeTrue();
+
+        // Fechamento de um elemento NOVO cujo hidden nunca chega e que
+        // permanece conectado: o tempo de recuperação NÃO libera — só a
+        // destruição explícita (disposed) recupera a fila.
+        const abandoned = document.createElement('div');
+        document.body.appendChild(abandoned);
+        try {
+          beginModalClosing(abandoned);
+          let executed2 = false;
+          scheduleWhenModalsReady(() => (executed2 = true));
+          jasmine.clock().tick(400);
+          jasmine.clock().tick(1000);
+          expect(executed2).toBeFalse();
+
+          // Destruição explícita libera a instância abandonada.
+          dispatchModalDisposed(abandoned);
+          expect(executed2).toBeTrue();
+        } finally {
+          abandoned.remove();
+        }
+      } finally {
+        jasmine.clock().uninstall();
       }
     });
   });

@@ -146,6 +146,79 @@ describe('Modais compartilhados — sequência real', () => {
       expect(statusModal.visivel()).toBeTrue();
     });
 
+    it('fechamento prolongado (400ms sem hidden): o modal de sucesso permanece fechado e abre exatamente uma vez no hidden', () => {
+      jasmine.clock().install();
+      try {
+        const confirmElement = (fixture.nativeElement as HTMLElement)
+          .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+        const hostComponent = fixture.componentInstance;
+        const confirmModal = hostComponent.confirm as ConfirmModal;
+        const statusModal = hostComponent.status as StatusModal;
+
+        // 1) Abrir confirmação.
+        confirmModal.open();
+        expect(calls).toEqual(['show']);
+
+        // 2) Solicitar fechamento autorizado.
+        confirmModal.close();
+        expect(calls).toEqual(['show', 'hide']);
+
+        // 3) Emitir hide.bs.modal (início da serial de fechamento).
+        confirmElement.dispatchEvent(new Event('hide.bs.modal', { cancelable: true, bubbles: true }));
+
+        // 4) Solicitar abertura do modal de sucesso (fica agendada).
+        statusModal.open('Sucesso', 'Registro excluído.');
+
+        // 5) Aguardar 400ms SEM emitir hidden.bs.modal: o decurso do tempo
+        //    não autoriza a abertura (animação prolongada do Bootstrap).
+        jasmine.clock().tick(400);
+        expect(calls).toEqual(['show', 'hide']);
+        expect(statusModal.visivel()).toBeFalse();
+
+        // 7) Emitir hidden.bs.modal da confirmação.
+        confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
+
+        // 8) O modal de sucesso abre EXATAMENTE UMA VEZ.
+        expect(calls).toEqual(['show', 'hide', 'show']);
+        expect(statusModal.visivel()).toBeTrue();
+
+        // Tempo adicional não reexecuta a abertura.
+        jasmine.clock().tick(1000);
+        expect(calls).toEqual(['show', 'hide', 'show']);
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('animação de 1000ms sem hidden: abertura sucessora retida até o hidden do modal anterior', () => {
+      jasmine.clock().install();
+      try {
+        const confirmElement = (fixture.nativeElement as HTMLElement)
+          .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+        const hostComponent = fixture.componentInstance;
+        const confirmModal = hostComponent.confirm as ConfirmModal;
+        const statusModal = hostComponent.status as StatusModal;
+
+        confirmModal.open();
+        confirmModal.close();
+        confirmElement.dispatchEvent(new Event('hide.bs.modal', { cancelable: true, bubbles: true }));
+        statusModal.open('Sucesso', 'Registro excluído.');
+
+        // Animação longa: 400ms + 1000ms sem hidden não liberam a fila.
+        jasmine.clock().tick(400);
+        jasmine.clock().tick(1000);
+        expect(calls).toEqual(['show', 'hide']);
+        expect(statusModal.visivel()).toBeFalse();
+
+        // hidden chega: abertura única e imediata.
+        confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
+        expect(calls).toEqual(['show', 'hide', 'show']);
+        expect(statusModal.visivel()).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
     it('tentativa de fechamento do usuário cancelada durante pending não segura a fila', () => {
       const confirmElement = (fixture.nativeElement as HTMLElement)
         .querySelector('app-confirm-modal .modal.fade') as HTMLElement;

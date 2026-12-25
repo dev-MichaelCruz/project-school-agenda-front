@@ -483,6 +483,13 @@ describe('VisualizarAnotacoesComponent', () => {
       return (fixture.nativeElement as HTMLElement).querySelector('.data-feedback');
     }
 
+    /** Busca um botão pelo texto renderizado no DOM. */
+    function buttonByText(text: string): HTMLButtonElement | undefined {
+      return Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll('button'),
+      ).find((b) => (b as HTMLButtonElement).textContent?.trim() === text);
+    }
+
     it('loading de alunos visível no DOM imediatamente após selecionar a turma', () => {
       // Seleciona a turma: estadoAlunos vira 'loading' ANTES da resposta.
       component.selecionarTurma({ id: 1, name: 'Turma A' });
@@ -597,6 +604,76 @@ describe('VisualizarAnotacoesComponent', () => {
       } finally {
         jasmine.clock().uninstall();
       }
+    });
+
+    it('DOM exibe o botão Voltar para turmas durante carregamento, erro e timeout dos alunos', () => {
+      // Carregamento pendente.
+      component.selecionarTurma({ id: 1, name: 'Turma A' });
+      fixture.detectChanges();
+      expect(buttonByText('Voltar para turmas')).toBeTruthy();
+
+      // Sucesso remove o botão (o seletor de alunos tem seu próprio voltar).
+      httpMock.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [{ id: 5, name: 'Aluno A' }],
+      });
+      fixture.detectChanges();
+      expect(buttonByText('Voltar para turmas')).toBeUndefined();
+
+      // Erro: o retorno volta a ficar disponível.
+      component.atualizarAlunos();
+      fixture.detectChanges();
+      httpMock
+        .expectOne(`${api_service}/classrooms/1/students`)
+        .flush('Erro', { status: 500, statusText: 'Server Error' });
+      fixture.detectChanges();
+      expect(buttonByText('Voltar para turmas')).toBeTruthy();
+
+      // O retorno reutiliza voltarTurma(): etapa volta para turmas.
+      buttonByText('Voltar para turmas')!.click();
+      fixture.detectChanges();
+      expect(component.etapa()).toBe('turma');
+    });
+
+    it('DOM exibe o botão Voltar aos alunos durante carregamento e erro das anotações', () => {
+      component.selecionarTurma({ id: 1, name: 'Turma A' });
+      httpMock.expectOne(`${api_service}/classrooms/1/students`).flush({
+        students: [{ id: 5, name: 'Aluno A' }],
+      });
+      fixture.detectChanges();
+
+      // Seleciona o aluno: carregamento das anotações pendente — o retorno
+      // para a etapa anterior já está disponível no DOM.
+      component.selecionarAluno({ id: 5, name: 'Aluno A' });
+      fixture.detectChanges();
+      expect(component.estadoAnotacoes()).toBe('loading');
+      expect(buttonByText('Voltar aos alunos')).toBeTruthy();
+
+      // Erro no carregamento: o retorno permanece disponível.
+      httpMock
+        .expectOne(`${api_service}/notes/student/5`)
+        .flush('Erro', { status: 500, statusText: 'Server Error' });
+      fixture.detectChanges();
+      expect(buttonByText('Voltar aos alunos')).toBeTruthy();
+
+      // O retorno reutiliza voltarAluno(): etapa volta para alunos.
+      buttonByText('Voltar aos alunos')!.click();
+      fixture.detectChanges();
+      expect(component.etapa()).toBe('aluno');
+    });
+
+    it('DOM não exibe o botão Voltar dos alunos para turmas quando o perfil é responsável', () => {
+      // Perfil responsável não possui etapa anterior (turmas).
+      saveSession({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+      authService['_session'].set({ token: 'fake-token', role: roleEnum.RESPONSIBLE });
+      fixture.detectChanges();
+      httpMock
+        .expectOne(`${api_service}/students/my/responsible`)
+        .flush([{ id: 5, name: 'Aluno A', gender: 'MALE' }]);
+      fixture.detectChanges();
+
+      expect(component.etapa()).toBe('aluno');
+      expect(buttonByText('Voltar para turmas')).toBeUndefined();
+      expect((fixture.nativeElement as HTMLElement).querySelector('app-selecionar-aluno')).toBeTruthy();
     });
 
     it('DOM exibe mensagem de lista vazia quando o aluno não tem anotações', () => {

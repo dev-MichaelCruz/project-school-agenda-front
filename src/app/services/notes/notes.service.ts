@@ -20,16 +20,19 @@ const NOTE_DEFAULT_TYPE = 'BEHAVIOR';
  *   disponível). A escrita só é aplicada a respostas do mesmo aluno —
  *   isolamento entre alunos sem depender de posse pré-registrada.
  *
- * Semântica consolidada (rodada 5): a escrita confirmada tem prioridade
- * sobre QUALQUER leitura cujo DTO não reflita o estado registrado — o DTO
- * divergente é reconciliado com a escrita (a resposta pode ser snapshot
- * antigo, obsoleta ou revertida). O registro é removido quando uma leitura
- * aplicada traz DTO já confirmatório (status igual ao registrado) ou quando
- * o cache é invalidado (clearCache / troca de sessão).
+ * Semântica consolidada (rodada 7): a escrita confirmada prevalece apenas
+ * sobre leituras iniciadas ANTES da confirmação (leitura obsoleta: a
+ * revisão capturada no início da leitura é anterior à revisão da escrita).
+ * Uma leitura iniciada APÓS a confirmação reflete o estado atual do
+ * servidor e seu DTO é aceito mesmo quando diverge do estado local — sem
+ * exigir leitura intermediária confirmatória. O critério de obsolescência
+ * é temporal (revisão), não a igualdade entre os status.
  */
 interface ConfirmedWrite {
   readonly status: 'OPEN' | 'RESOLVED';
   readonly studentId: number | null;
+  /** Revisão da escrita (writeRevision) no momento da confirmação. */
+  readonly revision: number;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -52,8 +55,14 @@ export class NotesService {
    */
   private readonly confirmedWrites = new Map<number, ConfirmedWrite>();
 
-  /** Dono de cada nota no cache: noteId → studentId da última resposta vista. */
-  private readonly noteOwner = new Map<number, number>();
+  /**
+   * Contador MONOTÔNICO de revisões de escrita confirmada. Incrementado a
+   * cada PATCH com sucesso (a revisão é registrada na escrita confirmada
+   * da anotação). Cada leitura HTTP captura sua revisão no início; a
+   * reconciliação preserva o status local apenas quando a revisão da
+   * escrita da anotação é posterior à revisão capturada pela leitura.
+   */
+  private writeRevision = 0;
 
   /**
    * Geração do cache: incrementada a cada carga iniciada E a cada clearCache.
@@ -70,6 +79,11 @@ export class NotesService {
     // Geração capturada no início da leitura: se mudar antes da aplicação
     // (nova carga ou clearCache), a resposta é obsoleta e descartada.
     const generation = ++this.cacheGeneration;
+    // Revisão de escrita capturada no INÍCIO efetivo da leitura: leituras
+    // respondidas com DTO divergente de uma escrita confirmada com revisão
+    // posterior são obsoletas; leituras iniciadas após a confirmação
+    // aceitam o estado do servidor (sem exigir leitura intermediária).
+    const capturedRevision = this.writeRevision;
 
     return this.http.get<NoteDTO[]>(`${this.baseUrl}/notes/student/${studentId}`).pipe(
       discardIfStaleSession(originToken),
@@ -77,20 +91,21 @@ export class NotesService {
       // A posse das notas vem do DTO RESPOSTO (a resposta é a fonte da
       // verdade da posse) — registrada no momento da aplicação, nunca antes
       // de qualquer validação.
-      tap((notes) => {
+      tap(() => {
         // clearCache/troca de carga durante o voo torna esta geração
         // obsoleta: não repopula o cache limpo.
         if (generation !== this.cacheGeneration) return;
 
         this.cachedStudentId = studentId;
-        for (const note of notes) {
-          this.noteOwner.set(note.id, note.raw.studentId ?? studentId);
-        }
       }),
-      // Prioridade da escrita confirmada resolvida NO MOMENTO DA RESPOSTA:
-      // leituras cujo DTO não reflete a escrita registrada são reconciliadas
-      // com a escrita confirmada.
-      map((notes) => notes.map((note) => this.applyConfirmedWrite(note))),
+      // Reconciliação temporal resolvida NO MOMENTO DA RESPOSTA: somente a
+      // nota confirmada é ajustada e APENAS quando a escrita foi confirmada
+      // DEPOIS do início desta leitura (leitura obsoleta). Leituras não
+      // descartadas por cacheGeneration atualizam o cache: a reconciliação
+      // nunca tem efeitos colaterais sobre leituras obsoletas.
+      map((notes) =>
+        notes.map((note) => this.applyConfirmedWrite(note, capturedRevision)),
+      ),
       tap((notes) => {
         if (generation !== this.cacheGeneration) return;
         this._notes.set(notes);
@@ -102,7 +117,8 @@ export class NotesService {
   clearCache(): void {
     this.confirmedWrites.clear();
     this.cachedStudentId = null;
-    this.noteOwner.clear();
+    // Metadados de revisão de escrita invalidados junto com o cache.
+    this.writeRevision = 0;
     // Geração incrementada: leituras em voo iniciadas antes da invalidação
     // são descartadas na aplicação ao cache (guardas nos taps).
     this.cacheGeneration++;
@@ -158,8 +174,14 @@ export class NotesService {
       discardIfStaleSession(originToken),
       tap(() => {
         // Escrita confirmada: registrada com o dono da nota para
-        // isolamento entre alunos.
-        this.confirmedWrites.set(note.id, { status, studentId });
+        // isolamento entre alunos e a revisão atual do contador — a base
+        // temporal da reconciliação com leituras.
+        this.writeRevision++;
+        this.confirmedWrites.set(note.id, {
+          status,
+          studentId,
+          revision: this.writeRevision,
+        });
         // Sincronização centralizada do cache: o signal local reflete a
         // escrita de forma imutável, sem participação do componente.
         this.syncStatus(note.id, status);
@@ -188,20 +210,27 @@ export class NotesService {
   }
 
   /**
-   * Aplica a prioridade de uma escrita confirmada sobre uma nota vinda de
-   * uma leitura (GET). Semântica consolidada (rodada 5): a escrita vence
-   * QUALQUER leitura cujo DTO não reflita o estado registrado — o DTO
-   * divergente (snapshot antigo, obsoleto ou revertido) é reconciliado com
-   * a escrita. O registro é removido quando a resposta já traz o DTO
-   * confirmatório (status igual) ou quando o cache é invalidado.
+   * Reconcilia uma nota vinda de uma leitura (GET) com a escrita confirmada
+   * mais recente da mesma anotação. Semântica consolidada (rodada 7): o
+   * critério é TEMPORAL, não a igualdade entre os status.
+   *
+   * - Escrita confirmada com revisão POSTERIOR à captura desta leitura
+   *   (leitura iniciada antes da confirmação — obsoleta): o status local é
+   *   preservado sobre o DTO divergente. O registro PERMANECE: é ele que
+   *   protege outras leituras obsoletas em voo.
+   * - Leitura iniciada após a confirmação (capturedRevision >= revisão da
+   *   escrita): o estado retornado pelo servidor é aceito como atual,
+   *   inclusive quando diverge do estado local (reversão legítima) — sem
+   *   exigir leitura intermediária confirmatória. O registro é removido
+   *   (evita crescimento indefinido do Map).
    */
-  private applyConfirmedWrite(note: Note): Note {
+  private applyConfirmedWrite(note: Note, capturedRevision: number): Note {
     const write = this.confirmedWrites.get(note.id);
     if (!write) return note;
 
     // Isolamento entre alunos: a escrita só é aplicada a uma resposta cujo
     // DTO pertence ao mesmo aluno da escrita. Sem studentId no DTO, a posse
-    // é verificada pelo registro da resposta em noteOwner.
+    // é verificada pelo aluno dono da resposta em cache.
     const ownerFromDto = note.raw.studentId ?? null;
     if (write.studentId !== null) {
       if (ownerFromDto !== null && ownerFromDto !== write.studentId) return note;
@@ -210,16 +239,16 @@ export class NotesService {
       }
     }
 
-    // A resposta já reflete a escrita confirmada: o registro cumpriu seu
-    // papel e pode ser removido (evita crescimento indefinido do Map).
-    if (note.raw.status === write.status) {
+    // Leitura iniciada APÓS a confirmação: reflete o estado atual do
+    // servidor. O registro cumpriu seu papel e é removido, aceitando o DTO
+    // mesmo quando divergente.
+    if (capturedRevision >= write.revision) {
       this.confirmedWrites.delete(note.id);
       return note;
     }
 
-    // DTO divergente da escrita confirmada: a escrita vence e é aplicada
-    // sobre a resposta (a proteção persiste até uma confirmação do aluno
-    // dono — semântica consolidada na rodada 5).
+    // Leitura obsoleta (iniciada antes da confirmação) com DTO divergente:
+    // a escrita confirmada vence e é aplicada sobre a resposta.
     return { ...note, lida: write.status === 'RESOLVED', raw: { ...note.raw, status: write.status } };
   }
 

@@ -15,6 +15,12 @@
   @if (etapa() === 'aluno') {
     @if (estadoAlunos() !== 'loaded') {
       <app-data-feedback [state]="estadoAlunos()" (retry)="atualizarAlunos()" />
+      @if (role() === roleEnum.TEACHER) {
+        
+        <button type="button" class="btn btn-secondary mt-4" (click)="voltarTurma()">
+          Voltar para turmas
+        </button>
+      }
     } @else {
       <app-selecionar-aluno
         [alunos]="alunos()"

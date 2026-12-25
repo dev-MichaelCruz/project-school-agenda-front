@@ -30,6 +30,10 @@ describe('AdicionarAnotacoes', () => {
     // AuthService é criado AGORA, lendo a sessão do sessionStorage.
     authService = TestBed.inject(AuthService);
 
+    // Sincroniza o signal de sessão com o sessionStorage já persistido —
+    // mesmo padrão dos demais testes deste arquivo (saveSession + set).
+    authService['_session'].set({ token: 'fake-token', role: roleEnum.TEACHER });
+
     fixture = TestBed.createComponent(AdicionarAnotacoes);
     component = fixture.componentInstance;
     httpMock = TestBed.inject(HttpTestingController);
@@ -350,7 +354,72 @@ describe('AdicionarAnotacoes', () => {
       expect(feedbackEl()).toBeNull();
     });
 
-    it('DOM exibe estado de erro após falha no carregamento de alunos', () => {
+    it('DOM exibe o botão Voltar para turmas durante o carregamento dos alunos', () => {
+      component.selecionarTurma({ id: 7, name: 'Turma X' });
+      fixture.detectChanges();
+
+      // Captura a requisição antes do clique para comprovar o cancelamento.
+      const pendingRequest = httpMock.expectOne(
+        `${api_service}/classrooms/7/students`,
+      );
+
+      const button = Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll('button'),
+      ).find((b) => b.textContent?.trim() === 'Voltar para turmas');
+      expect(button).toBeTruthy();
+
+      // O retorno reutiliza voltarTurma(): etapa volta para turmas e a
+      // carga em voo é cancelada (takeUntil dentro do switchMap). O
+      // teardown (verify do backend de teste) exige que a requisição tenha
+      // sido removida — comprovando o cancelamento real da leitura.
+      button!.click();
+      fixture.detectChanges();
+
+      // O clique dispara voltarTurma(), que emite em cancelamentoAlunos$ e
+      // desassina a carga em voo — o takeUntil dentro do switchMap cancela a
+      // requisição HTTP de verdade (mesmo mecanismo dos demais testes deste
+      // arquivo). A requisição sai da fila do backend de teste; caso
+      // contrário, o httpMock.verify() do afterEach falha.
+      expect(pendingRequest.cancelled).toBeTrue();
+
+      expect(component.etapa()).toBe('turma');
+      expect(component.estadoAlunos()).not.toBe('loaded');
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('app-selecionar-aluno'),
+      ).toBeNull();
+    });
+
+  it('DOM exibe o botão Voltar para turmas durante erro no carregamento dos alunos', () => {
+    component.selecionarTurma({ id: 7, name: 'Turma X' });
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`${api_service}/classrooms/7/students`)
+      .flush('Erro', { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+
+    expect(component.estadoAlunos()).toBe('error');
+    const button = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('button'),
+    ).find((b) => b.textContent?.trim() === 'Voltar para turmas');
+    expect(button).toBeTruthy();
+  });
+
+  it('DOM exibe o botão Voltar para turmas durante timeout no carregamento dos alunos', () => {
+    component.selecionarTurma({ id: 7, name: 'Turma X' });
+    fixture.detectChanges();
+    httpMock
+      .expectOne(`${api_service}/classrooms/7/students`)
+      .error(new ProgressEvent('timeout'));
+    fixture.detectChanges();
+
+    expect(component.estadoAlunos()).toBe('error');
+    const button = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('button'),
+    ).find((b) => b.textContent?.trim() === 'Voltar para turmas');
+    expect(button).toBeTruthy();
+  });
+
+  it('DOM exibe estado de erro após falha no carregamento de alunos', () => {
       component.selecionarTurma({ id: 1, name: 'Turma A' });
       httpMock
         .expectOne(`${api_service}/classrooms/1/students`)

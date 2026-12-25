@@ -199,25 +199,24 @@ describe('VisualizarAnotacoesComponent — concorrência GET × PATCH', () => {
     expect(notesService.notes()[0].raw.status).toBe('RESOLVED');
   });
 
-  it('reversão do servidor para OPEN mantém a proteção até o aluno dono responder', () => {
+  it('nova leitura legítima posterior ao PATCH aceita alteração divergente do servidor', () => {
     component.marcarComoLida();
     httpMock.expectOne(`${api_service}/notes/1`).flush(null);
     fixture.detectChanges();
     expect(notesService.notes()[0].lida).toBeTrue();
 
-    // Semântica consolidada (rodada 5): a escrita confirmada persiste até
-    // uma leitura do aluno dono COM DTO confirmatório. Uma leitura que
-    // retorna DTO divergente (reversão do servidor, snapshot antigo ou
-    // outra causa) NÃO desfaz a escrita no cache local — a reconciliação
-    // aplica a escrita confirmada sobre o DTO.
+    // Requisito (rodada 7): a proteção vale SOMENTE para leituras iniciadas
+    // ANTES da escrita concluir. Uma NOVA GET, iniciada após a conclusão do
+    // PATCH, reflete o estado atual do servidor — se o servidor voltou para
+    // OPEN (reversão legítima), o cache deve ACEITAR o DTO divergente.
     component.atualizarAnotacoes();
     httpMock
       .expectOne(`${api_service}/notes/student/5`)
       .flush([notaDTO({ id: 1, content: 'Nota 1', authorRole: 'TEACHER', status: 'OPEN' })]);
     fixture.detectChanges();
 
-    expect(notesService.notes()[0].lida).toBeTrue();
-    expect(notesService.notes()[0].raw.status).toBe('RESOLVED');
+    expect(notesService.notes()[0].lida).toBeFalse();
+    expect(notesService.notes()[0].raw.status).toBe('OPEN');
   });
 
   it('logout durante PATCH pendente: o PATCH não repopula o cache após a sessão ser encerrada', () => {

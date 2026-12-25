@@ -292,7 +292,7 @@ describe('NotesService', () => {
       expect(service.notes()[0].raw.status).toBe('OPEN');
     });
 
-    it('GET confirmada (DTO já RESOLVED) remove a entrada confirmada do Map', () => {
+    it('GET posterior ao PATCH aplica o DTO do servidor (mesmo divergente) e libera a proteção', () => {
       service.list(1).subscribe();
       httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10)]);
 
@@ -300,16 +300,24 @@ describe('NotesService', () => {
       service.setStatus(notaOpen(10), 'RESOLVED').subscribe();
       httpMock.expectOne(`${api_service}/notes/10`).flush(null);
 
-      // GET responde com o DTO JÁ RESOLVED (o servidor confirmou a escrita):
-      // applyConfirmedWrite detecta a igualdade e remove a entrada.
+      // Requisito (rodada 7): uma leitura NOVA (iniciada após a conclusão do
+      // PATCH) reflete o estado atual do servidor. Com DTO confirmatório, o
+      // cache permanece RESOLVED via DTO e a proteção deixa de existir.
       service.list(1).subscribe();
       httpMock.expectOne(`${api_service}/notes/student/1`).flush([
         { ...notaOpen(10), status: 'RESOLVED' },
       ]);
 
-      // O cache permanece RESOLVED (via DTO, não via Map).
       expect(service.notes()[0].lida).toBeTrue();
       expect(service.notes()[0].raw.status).toBe('RESOLVED');
+
+      // Uma leitura NOVA legítima com DTO divergente (reversão no servidor)
+      // também é aceita — sem exigir leitura intermediária confirmatória.
+      service.list(1).subscribe();
+      httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10)]);
+
+      expect(service.notes()[0].lida).toBeFalse();
+      expect(service.notes()[0].raw.status).toBe('OPEN');
     });
 
     it('clearCache zera as escritas confirmadas pendentes', () => {
@@ -350,27 +358,28 @@ describe('NotesService', () => {
       expect(service.notes()[0].raw.status).toBe('OPEN');
     });
 
-    it('troca de aluno preserva a escrita confirmada até o aluno dono responder', () => {
-      // Aluno 1 com nota 10 + escrita confirmada pendente.
+    it('GET do aluno 2 não interfere na escrita do aluno 1: nova leitura do aluno 1 aceita o estado do servidor', () => {
+      // Aluno 1 com nota 10 + escrita confirmada.
       service.list(1).subscribe();
       httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
       service.setStatus(notaOpen(10, 1), 'RESOLVED').subscribe();
       httpMock.expectOne(`${api_service}/notes/10`).flush(null);
 
-      // GET do aluno 2 responde (nota 20): a escrita do aluno 1 permanece
-      // registrada (não é removida por resposta de outro aluno).
+      // GET do aluno 2 responde (nota 20): leitura independente — a escrita
+      // anterior do aluno 1 não a contesta.
       service.list(2).subscribe();
       httpMock.expectOne(`${api_service}/notes/student/2`).flush([notaOpen(20, 2)]);
 
-      // GET do aluno 1 novamente (com DTO OPEN): a escrita confirmada do
-      // aluno 1 volta a ser aplicada — RESOLVED vence o DTO obsoleto.
+      // GET do aluno 1 novamente (DTO OPEN): leitura NOVA, iniciada após a
+      // conclusão da escrita — reflete o estado atual do servidor (requisito
+      // da rodada 7), sem exigir leitura intermediária confirmatória.
       service.list(1).subscribe();
       httpMock.expectOne(`${api_service}/notes/student/1`).flush([notaOpen(10, 1)]);
 
       expect(service.notes().length).toBe(1);
       expect(service.notes()[0].id).toBe(10);
-      expect(service.notes()[0].lida).toBeTrue();
-      expect(service.notes()[0].raw.status).toBe('RESOLVED');
+      expect(service.notes()[0].lida).toBeFalse();
+      expect(service.notes()[0].raw.status).toBe('OPEN');
     });
   });
 });
