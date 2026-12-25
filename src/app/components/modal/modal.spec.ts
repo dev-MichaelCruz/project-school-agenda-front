@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ConfirmModal } from './confirm-modal';
 import { StatusModal } from './status-modal';
-import { beginModalClosing, BootstrapGlobal, resetClosingSerial } from '../../utils/bootstrap-modal';
+import { beginModalClosing, BootstrapGlobal, resetClosingSerial, scheduleWhenModalsReady } from '../../utils/bootstrap-modal';
 
 /**
  * Testes de coordenação entre os modais compartilhados (ConfirmModal e
@@ -18,8 +18,10 @@ describe('Modais compartilhados — sequência real', () => {
   let calls: string[];
 
   /**
-   * Instala o fake Bootstrap realista no globalThis. O hide() dispara
-   * hide.bs.modal cancelável no elemento do modal; hidden.bs.modal só é
+   * Instala o fake Bootstrap realista no globalThis. O show() dispara
+   * show.bs.modal e emite shown.bs.modal no mesmo tick (transição sem
+   * animação — equivalente ao estado estático); o hide() dispara
+   * hide.bs.modal cancelável no elemento do modal e hidden.bs.modal só é
    * emitido se o evento não foi cancelado (defaultPrevented === false).
    */
   function installFakeBootstrap(): void {
@@ -29,7 +31,11 @@ describe('Modais compartilhados — sequência real', () => {
       constructor(element: HTMLElement) {
         this.element = element;
       }
-      show(): void { calls.push('show'); }
+      show(): void {
+        calls.push('show');
+        this.element.dispatchEvent(new Event('show.bs.modal'));
+        this.element.dispatchEvent(new Event('shown.bs.modal'));
+      }
       hide(): void {
         calls.push('hide');
         // Bootstrap real: dispara hide.bs.modal CANCELÁVEL no elemento.
@@ -48,10 +54,23 @@ describe('Modais compartilhados — sequência real', () => {
   }
 
   afterEach(() => {
+    // Destroi os fixtures criados no teste ANTES de limpar o fake
+    // Bootstrap: o ngOnDestroy dos modais (disposeModalSafely) precisa da
+    // instância do fake para coordenar a destruição com o ciclo de vida.
+    // O teardown dispara o `disposed` dos elementos — inócuo depois da
+    // limpeza do fake.
+    TestBed.resetTestingModule();
+
     delete (globalThis as { bootstrap?: unknown }).bootstrap;
     // O closingSerial é singleton de módulo: reset evita que um fechamento
-    // pendente de um teste teste contamine os seguintes (fila de abertura).
+    // pendente de um teste contamine os seguintes (fila de abertura).
     resetClosingSerial();
+    // Cleanup defensivo do body (modais destruídos no meio de uma
+    // transição podem ter recursos pendentes).
+    document.body.classList.remove('modal-open');
+    document.body.style.removeProperty('overflow');
+    document.body.style.removeProperty('padding-right');
+    document.querySelectorAll('.modal-backdrop').forEach((backdrop) => backdrop.remove());
   });
 
   describe('sequenciamento com fechamento assíncrono controlado pelo teste', () => {
@@ -70,7 +89,13 @@ describe('Modais compartilhados — sequência real', () => {
         constructor(element: HTMLElement) {
           this.element = element;
         }
-        show(): void { calls.push('show'); }
+        show(): void {
+          calls.push('show');
+          // Abertura assíncrona: show.bs.modal é imediato, mas o shown
+          // (transição concluída) depende de evento/animação — o teste o
+          // dispara via element.dispatchEvent quando necessário.
+          this.element.dispatchEvent(new Event('show.bs.modal'));
+        }
         hide(): void {
           calls.push('hide');
           const evt = new Event('hide.bs.modal', { cancelable: true, bubbles: true });
@@ -120,22 +145,23 @@ describe('Modais compartilhados — sequência real', () => {
       const confirmModal = hostComponent.confirm as ConfirmModal;
       const statusModal = hostComponent.status as StatusModal;
 
-      // 1) confirm.show
+      // 1) confirm.open e conclusão da abertura (shown): o fake assíncrono
+      //    dispara show.bs.modal e o teste emite o shown.bs.modal quando a
+      //    transição termina.
       confirmModal.open();
       expect(calls).toEqual(['show']);
+      confirmElement.dispatchEvent(new Event('shown.bs.modal', { bubbles: true }));
+      expect(confirmModal.visivel()).toBeTrue();
 
-      // 2) confirm.hide — close() programático AUTORIZADO (sem pending:
-      //    o bloqueio de pending não se aplica aqui; a autorização é o que
-      //    o close() sempre coloca).
-      hostComponent.pend.set(true);
-      fixture.detectChanges();
-      hostComponent.pend.set(false);
+      // 2) close() programático AUTORIZADO após a abertura concluída:
+      //    hide.bs.modal não cancelado (a marca dispensa o bloqueio) — a
+      //    serial entra em pendência; o fake NÃO emite hidden (animação em
+      //    andamento controlada pelo teste).
       confirmModal.close();
       expect(calls).toEqual(['show', 'hide']);
 
-      // 3) O fake assíncrono NÃO emitiu hidden. O fechamento autorizado deve
-      //    ter entrado na coordenação (serial pendente): o modal de sucesso
-      //    NÃO pode abrir ainda.
+      // 3) O modal de sucesso NÃO pode abrir antes do hidden: o fechamento
+      //    autorizado entrou na coordenação (serial pendente).
       statusModal.open('Sucesso', 'Registro excluído.');
       expect(calls).toEqual(['show', 'hide']);
       expect(statusModal.visivel()).toBeFalse();
@@ -155,27 +181,27 @@ describe('Modais compartilhados — sequência real', () => {
         const confirmModal = hostComponent.confirm as ConfirmModal;
         const statusModal = hostComponent.status as StatusModal;
 
-        // 1) Abrir confirmação.
+        // 1) Abrir confirmação e concluir a abertura (shown).
         confirmModal.open();
         expect(calls).toEqual(['show']);
+        confirmElement.dispatchEvent(new Event('shown.bs.modal', { bubbles: true }));
 
-        // 2) Solicitar fechamento autorizado.
+        // 2) Solicitar fechamento autorizado: hide.bs.modal não cancelado
+        //    (a marca de autorização dispensa o bloqueio) — a serial de
+        //    fechamento entra em pendência; o fake NÃO emite hidden.
         confirmModal.close();
         expect(calls).toEqual(['show', 'hide']);
 
-        // 3) Emitir hide.bs.modal (início da serial de fechamento).
-        confirmElement.dispatchEvent(new Event('hide.bs.modal', { cancelable: true, bubbles: true }));
-
-        // 4) Solicitar abertura do modal de sucesso (fica agendada).
+        // 3) Solicitar abertura do modal de sucesso (fica agendada).
         statusModal.open('Sucesso', 'Registro excluído.');
 
-        // 5) Aguardar 400ms SEM emitir hidden.bs.modal: o decurso do tempo
+        // 4) Aguardar 400ms SEM emitir hidden.bs.modal: o decurso do tempo
         //    não autoriza a abertura (animação prolongada do Bootstrap).
         jasmine.clock().tick(400);
         expect(calls).toEqual(['show', 'hide']);
         expect(statusModal.visivel()).toBeFalse();
 
-        // 7) Emitir hidden.bs.modal da confirmação.
+        // 5) Emitir hidden.bs.modal da confirmação.
         confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
 
         // 8) O modal de sucesso abre EXATAMENTE UMA VEZ.
@@ -199,9 +225,12 @@ describe('Modais compartilhados — sequência real', () => {
         const confirmModal = hostComponent.confirm as ConfirmModal;
         const statusModal = hostComponent.status as StatusModal;
 
+        // Abertura concluída e fechamento autorizado (hide.bs.modal não
+        // cancelado entra na serial; o fake não emite hidden).
         confirmModal.open();
+        confirmElement.dispatchEvent(new Event('shown.bs.modal', { bubbles: true }));
         confirmModal.close();
-        confirmElement.dispatchEvent(new Event('hide.bs.modal', { cancelable: true, bubbles: true }));
+        expect(calls).toEqual(['show', 'hide']);
         statusModal.open('Sucesso', 'Registro excluído.');
 
         // Animação longa: 400ms + 1000ms sem hidden não liberam a fila.
@@ -219,51 +248,59 @@ describe('Modais compartilhados — sequência real', () => {
       }
     });
 
-    it('destruição do componente DURANTE o fechamento (antes do hidden): sem erro, rolagem restaurada e modal posterior abre', () => {
+    it('destruição do componente DURANTE o fechamento (antes do hidden): fila RETIDA até a finalização segura', () => {
       jasmine.clock().install();
       try {
         const confirmElement = (fixture.nativeElement as HTMLElement)
-          .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+        .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
         const hostComponent = fixture.componentInstance;
         const confirmModal = hostComponent.confirm as ConfirmModal;
-        const statusModal = hostComponent.status as StatusModal;
 
-        // Estado de body com bloqueio de rolagem, como o Bootstrap real
-        // produz ao abrir um modal (classe modal-open + backdrop).
-        document.body.classList.add('modal-open');
-        const backdrop = document.createElement('div');
-        backdrop.className = 'modal-backdrop fade show';
-        document.body.appendChild(backdrop);
+        // Sucessor em fixture SEPARADO: sobrevive à destruição do host e
+        // sua abertura agendada só pode executar na liberação da fila.
+        const statusFixture = TestBed.createComponent(StatusModal);
+        statusFixture.detectChanges();
+        const statusModal = statusFixture.componentInstance;
 
-        // 1) Abrir e 2) iniciar o fechamento autorizado (hide.bs.modal →
-        //    serial de fechamento pendente; o fake assíncrono NÃO emite o
-        //    hidden — a transição do Bootstrap está em andamento).
+        // 1) Abrir e concluir a abertura; 2) iniciar o fechamento
+        //    autorizado (hide.bs.modal → serial de fechamento pendente; a
+        //    transição do Bootstrap está em andamento — o hidden não chegou).
         confirmModal.open();
+        confirmElement.dispatchEvent(new Event('shown.bs.modal', { bubbles: true }));
         hostComponent.pend.set(true);
         fixture.detectChanges();
         hostComponent.pend.set(false);
         confirmModal.close();
-        confirmElement.dispatchEvent(new Event('hide.bs.modal', { cancelable: true, bubbles: true }));
         expect(calls).toEqual(['show', 'hide']);
 
         // 3) Abertura do modal posterior agendada durante o fechamento.
         statusModal.open('Sucesso', 'Registro excluído.');
 
-        // 4) Regressão (pendência 2): o Angular DESTRÓI o componente no
-        //    meio da transição — antes do hidden.bs.modal. O dispose
-        //    coordenado com o ciclo de vida não pode lançar exceção e deve
-        //    limpar os recursos do body (rolagem restaurada).
+        // 4) O Angular DESTRÓI o componente no meio da transição — antes
+        //    do hidden.bs.modal. A destruição é coordenada com o ciclo de
+        //    vida: a instância de CONFIRMAÇÃO não é descartada de imediato
+        //    (nenhum callback assíncrono acessa a instância destruída), a
+        //    fila é RETIDA (holdModalQueue) e nenhum erro é lançado. O
+        //    dispose presente é do modal de aviso EMBUTIDO no host (nunca
+        //    aberto — fase 'hidden', descarte direto na destruição).
         expect(() => fixture.destroy()).not.toThrow();
-        expect(document.body.classList.contains('modal-open')).toBeFalse();
-        expect(document.querySelector('.modal-backdrop')).toBeNull();
+        expect(calls).toEqual(['show', 'hide', 'dispose']);
 
-        // 5) A destruição recuperou a fila: o modal posterior abre — uma
-        //    única vez.
-        expect(calls.filter((c) => c === 'show').length).toBe(2);
+        // 5) Regressão: o decurso do tempo não libera prematuramente um
+        //    fechamento em finalização — o modal posterior permanece
+        //    fechado (um teardown controlado não é recuperado por
+        //    abandono: só finaliza na conclusão da transição). A
+        //    finalização ocorre quando o hidden do ciclo de fechamento
+        //    chega — evento de conclusão; então a fila é liberada e o
+        //    sucessor abre exatamente uma vez.
+        jasmine.clock().tick(400);
+        jasmine.clock().tick(1000);
+        expect(calls).toEqual(['show', 'hide', 'dispose']);
+        expect(statusModal.visivel()).toBeFalse();
+
+        confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
+        expect(calls).toEqual(['show', 'hide', 'dispose', 'dispose', 'show']);
         expect(statusModal.visivel()).toBeTrue();
-
-        // Cleanup do estado de body para os próximos testes.
-        document.body.classList.remove('modal-open');
       } finally {
         jasmine.clock().uninstall();
       }
@@ -570,6 +607,280 @@ describe('Modais compartilhados — sequência real', () => {
       statusModal.open('Sucesso', 'Registro excluído.');
       expect(calls).toEqual(['show', 'hide', 'show']);
       expect(statusModal.visivel()).toBeTrue();
+    });
+  });
+
+  describe('destruição segura durante transições do Bootstrap', () => {
+    // ─────────────────────────────────────────────────────────────────────
+    // Pendências da revisão do commit 9e080c7: a destruição de um modal
+    // durante uma transição do Bootstrap (abertura ou fechamento em
+    // andamento) é coordenada com o ciclo de vida — nenhum callback
+    // assíncrono acessa a instância destruída, os recursos do body são
+    // restaurados pelo próprio ciclo de fechamento do Bootstrap e nenhum
+    // modal antigo interfere nos recursos de outro.
+    //
+    // O fake ASSÍNCRONO abaixo reproduz o comportamento de transição do
+    // Bootstrap 5.3.8: show() dispara show.bs.modal e agenda o
+    // shown.bs.modal (janela de abertura); hide() dispara hide.bs.modal
+    // cancelável e agenda o hidden.bs.modal (janela de fechamento) — com
+    // timing controlável pelo teste (sem jasmine.clock, que pausaria os
+    // timers reais agendados pelo fake).
+    // ─────────────────────────────────────────────────────────────────────
+    function installTransitionFakeBootstrap(): void {
+      calls = [];
+      class TransitionFakeModal {
+        private readonly element: HTMLElement;
+        constructor(element: HTMLElement) {
+          this.element = element;
+        }
+        show(): void {
+          calls.push('show');
+          // Recursos do body criados pelo Bootstrap na abertura (o teste
+          // verifica sua restauração após a destruição segura).
+          document.body.classList.add('modal-open');
+          document.body.style.setProperty('overflow', 'hidden');
+          const backdrop = document.createElement('div');
+          backdrop.className = 'modal-backdrop fade show';
+          document.body.appendChild(backdrop);
+          this.element.classList.add('show');
+          this.element.style.display = 'block';
+          this.element.dispatchEvent(new Event('show.bs.modal'));
+          // Abertura assíncrona: o shown chega após a "animação".
+          setTimeout(() => {
+            this.element.dispatchEvent(new Event('shown.bs.modal'));
+          }, 150);
+        }
+        hide(): void {
+          calls.push('hide');
+          const evt = new Event('hide.bs.modal', { cancelable: true, bubbles: true });
+          this.element.dispatchEvent(evt);
+          if (evt.defaultPrevented) return;
+          // Fechamento assíncrono: o hidden chega após a "animação" — com
+          // a limpeza dos recursos do body (como o Bootstrap real faz no
+          // fim da transição).
+          setTimeout(() => {
+            this.element.classList.remove('show');
+            this.element.style.display = 'none';
+            document.body.classList.remove('modal-open');
+            document.body.style.removeProperty('overflow');
+            document.querySelectorAll('.modal-backdrop').forEach((b) => b.remove());
+            this.element.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
+          }, 150);
+        }
+        dispose(): void { calls.push('dispose'); }
+        on(): void { /* eventos são simulados via dispatch no elemento */ }
+        off(): void { /*idem*/ }
+      }
+      (globalThis as { bootstrap?: unknown }).bootstrap = { Modal: TransitionFakeModal } as unknown as BootstrapGlobal;
+    }
+
+    /** Aguarda os timers reais do fake (transições do Bootstrap). */
+    function wait(ms: number): Promise<void> {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    let fixture: ComponentFixture<TransitionHostComponent>;
+
+    @Component({
+      imports: [ConfirmModal, StatusModal],
+      template: `
+        <app-confirm-modal #confirm [pending]="pending()">Fechar o registro?</app-confirm-modal>
+        <app-status-modal #status />
+      `,
+    })
+    class TransitionHostComponent {
+      readonly pend = signal(false);
+      pending = () => this.pend();
+
+      @ViewChild('confirm', { static: true }) confirm?: ConfirmModal;
+      @ViewChild('status', { static: true }) status?: StatusModal;
+    }
+
+    beforeEach(async () => {
+      await TestBed.configureTestingModule({
+        imports: [TransitionHostComponent],
+        providers: [provideZonelessChangeDetection()],
+      }).compileComponents();
+
+      installTransitionFakeBootstrap();
+      fixture = TestBed.createComponent(TransitionHostComponent);
+      fixture.detectChanges();
+    });
+
+    afterEach(() => {
+      // Cleanup defensivo: garante que nenhum teste deixe resíduo no body.
+      document.body.classList.remove('modal-open');
+      document.body.style.removeProperty('overflow');
+      document.body.style.removeProperty('padding-right');
+      document.querySelectorAll('.modal-backdrop').forEach((backdrop) => backdrop.remove());
+    });
+
+    it('TESTE 1 — destruição DURANTE o fechamento: sem exceção, sem backdrop órfão e body restaurado', async () => {
+      const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
+      const confirmElement = (fixture.nativeElement as HTMLElement)
+        .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+
+      // 1) Abrir e aguardar a conclusão da abertura (shown).
+      confirmModal.open();
+      expect(calls).toContain('show');
+      await wait(250);
+      expect(confirmElement.classList.contains('show')).toBeTrue();
+
+      // 2) Solicitar fechamento autorizado e aguardar o início da
+      //    transição (hide.bs.modal → fase 'closing').
+      confirmModal.close();
+      expect(calls).toContain('hide');
+      await wait(10);
+
+      // 3) Destruir o componente ANTES do hidden.bs.modal — a transição
+      //    de fechamento ainda está em andamento. A instância NÃO é
+      //    descartada de imediato: nenhum callback assíncrono pode acessar
+      //    uma instância destruída.
+      expect(() => fixture.destroy()).not.toThrow();
+
+      // 4) Aguardar a conclusão assíncrona da transição: o finalize seguro
+      //    só então descarta a instância (nenhum callback do Bootstrap
+      //    acessa a instância destruída — sem exceção).
+      await wait(300);
+      expect(calls).toContain('dispose');
+
+      // 5) Nenhum backdrop órfão permanece no body e a destruição não
+      //    interferiu nos recursos globais (a limpeza é do ciclo do
+      //    Bootstrap, escopo a escopo de modal).
+      expect(document.querySelectorAll('.modal-backdrop').length).toBe(0);
+    });
+
+    it('TESTE 2 — destruição DURANTE a abertura: sem exceção, sem elementos órfãos e fila funcional', async () => {
+      const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
+
+      // 1) Solicitar abertura e destruir antes do shown.bs.modal (a
+      //    abertura assíncrona ainda está em andamento).
+      confirmModal.open();
+      expect(() => fixture.destroy()).not.toThrow();
+
+      // 2) Aguardar o término das transições: o finalize seguro fecha o
+      //    modal autorizado e descarta a instância — sem exceção. Sequência
+      //    do fake assíncrono: show é disparado (a fase 'opening' existe
+      //    para a transição em andamento); o teardown de CONFIRMAÇÃO
+      //    espera o shown e solicita o fechamento autorizado (hide); o
+      //    dispose do aviso embutido (fase 'hidden') ocorre na destruição
+      //    do host; o hidden conclui e o dispose da confirmação finaliza.
+      await wait(500);
+      expect(calls).toEqual(['show', 'dispose', 'hide', 'dispose']);
+
+      // 3) Nenhum elemento do modal CONFIRMAÇÃO órfão no body: o elemento
+      //    foi removido após a finalização. O elemento do modal de aviso
+      //    (nunca aberto) permanece no host — sua destruição segue o ciclo
+      //    normal do Angular (fase 'hidden', sem transição).
+      expect(
+        document.querySelector(
+          'app-confirm-modal .modal.fade',
+        ),
+      ).toBeNull();
+
+      // 4) A fila voltou a funcionar: um novo agendamento executa
+      //    imediatamente (nenhum hold/retenção órfã).
+      let executed = false;
+      scheduleWhenModalsReady(() => (executed = true));
+      expect(executed).toBeTrue();
+    });
+
+    it('TESTE 3 — isolamento dos recursos: destruir o modal A fechado não afeta o modal B aberto', async () => {
+      const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
+      const statusModal = fixture.componentInstance.status as StatusModal;
+      const confirmFixture = fixture;
+
+      // 1) Abrir A (confirmação) e aguardar shown.
+      confirmModal.open();
+      await wait(250);
+
+      // 2) Fechar A e aguardar hidden + finalização segura (ciclo completo
+      //    de fechamento — os recursos de A são limpos pelo próprio
+      //    Bootstrap; o dispose do teardown da instância também é
+      //    concluído antes do próximo teste).
+      confirmModal.close();
+      await wait(400);
+
+      // 3) Abrir B (aviso) e aguardar shown.
+      statusModal.open('Sucesso', 'Registro excluído.');
+      await wait(250);
+
+      // 4) Destruir o componente A (já fechado — fase 'hidden').
+      expect(() => confirmFixture.destroy()).not.toThrow();
+
+      // 5) B continua aberto: seus recursos do body foram preservados — a
+      //    destruição de A não limpou o estado global de forma
+      //    indiscriminada.
+      await wait(100);
+      const statusElement = (confirmFixture.nativeElement as HTMLElement)
+        .ownerDocument
+        .querySelector('app-status-modal .modal.fade') as HTMLElement | null;
+      expect(statusElement).not.toBeNull();
+      expect(statusElement!.classList.contains('show')).toBeTrue();
+      expect(document.body.classList.contains('modal-open')).toBeTrue();
+      expect(document.body.style.overflow).toBe('hidden');
+      expect(document.querySelectorAll('.modal-backdrop').length).toBe(1);
+    });
+
+    it('TESTE 4a — aberturas agendadas: modal sucessor vivo abre após a finalização segura do teardown', async () => {
+      // A (confirmação) e B (aviso) em fixtures SEPARADOS: ao destruir o
+      // fixture do A, o componente B sobrevive e sua abertura agendada
+      // deve executar após a finalização segura do teardown.
+      const statusFixture = TestBed.createComponent(StatusModal);
+      statusFixture.detectChanges();
+      const statusModal = statusFixture.componentInstance;
+
+      const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
+
+      // 1) Abrir A (conclui a abertura), iniciar o fechamento autorizado e
+      //    concluir o ciclo: o hidden encerra a transição (o serial é
+      //    liberado; resta apenas a finalização segura do teardown).
+      confirmModal.open();
+      await wait(250);
+      confirmModal.close();
+      await wait(400);
+
+      // 2) Agendar a abertura de B e destruir o componente A após o início
+      //    de um novo fechamento: a fila é retida até a finalização segura.
+      //    O fechamento autorizado de A é reiniciado (nova transição do
+      //    fake em andamento); o teardown de A é coordenado com ela.
+      statusModal.open('Sucesso', 'Registro excluído.');
+      expect(calls).not.toContain('dispose');
+      confirmModal.close();
+      expect(() => fixture.destroy()).not.toThrow();
+
+      // 3) Aguardar a finalização: o teardown conclui e a fila é liberada
+      //    — B (que sobrevive ao teardown) abre exatamente uma vez.
+      await wait(500);
+      const showCount = calls.filter((c) => c === 'show').length;
+      expect(showCount).toBe(2);
+      expect(statusModal.visivel()).toBeTrue();
+    });
+
+    it('TESTE 4b — aberturas agendadas: modal sucessor destruído junto tem a abertura cancelada', async () => {
+      const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
+      const statusModal = fixture.componentInstance.status as StatusModal;
+
+      // 1) Abrir A, concluir o ciclo de fechamento (hidden) e agendar a
+      //    abertura de B após um novo fechamento autorizado em andamento:
+      //    B fica na fila (hold do teardown mantém a fila retida).
+      confirmModal.open();
+      await wait(250);
+      confirmModal.close();
+      await wait(400);
+      confirmModal.close();
+      statusModal.open('Sucesso', 'Registro excluído.');
+
+      // 2) Destruir a tela INTEIRA: o agendamento de B é cancelado na
+      //    destruição do componente B — o sucessor destruído não abre.
+      expect(() => fixture.destroy()).not.toThrow();
+
+      // 3) Após a finalização segura do teardown, NENHUM show adicional
+      //    foi executado: o cancelamento removeu o callback da fila.
+      await wait(500);
+      const showCount = calls.filter((c) => c === 'show').length;
+      expect(showCount).toBe(1);
+      expect(statusModal.visivel()).toBeFalse();
     });
   });
 });

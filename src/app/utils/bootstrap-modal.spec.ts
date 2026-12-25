@@ -4,6 +4,7 @@ import {
   createBootstrapModal,
   dispatchModalDisposed,
   getBootstrap,
+  holdModalQueue,
   modalLifecycleEvents,
   resetClosingSerial,
   scheduleWhenModalsReady,
@@ -593,6 +594,135 @@ describe('bootstrap-modal', () => {
       }
     });
 
+    // ─────────────────────────────────────────────────────────────────────
+    // Pendências da revisão do commit 9e080c7: a liberação da fila é um
+    // DRAIN FIFO que reavalia o estado antes de cada callback — callbacks
+    // enfileirados antes de um callback que inicia novo fechamento não são
+    // perdidos — e a destruição controlada de um modal RETÉM a fila até a
+    // finalização real (holdModalQueue).
+    // ─────────────────────────────────────────────────────────────────────
+
+    it('preserva callbacks quando outro fechamento começa', () => {
+      const modalA = document.createElement('div');
+      const modalB = document.createElement('div');
+
+      document.body.append(modalA, modalB);
+
+      const abrirC = jasmine.createSpy('abrirC');
+
+      try {
+        beginModalClosing(modalA);
+
+        scheduleWhenModalsReady(() => {
+          beginModalClosing(modalB);
+        });
+
+        scheduleWhenModalsReady(abrirC);
+
+        modalA.dispatchEvent(
+          new Event('hidden.bs.modal'),
+        );
+
+        // O callback que inicia o fechamento de B executa; B fica pendente.
+        // abrirC FOI ENFILEIRADO ANTES da liberação e NÃO pode ser perdido:
+        // permanece na fila até o hidden de B (com a implementação anterior
+        // — cópia + esvaziamento da fila — abrirC seria descartado pela
+        // verificação de geração).
+        expect(abrirC).not.toHaveBeenCalled();
+
+        modalB.dispatchEvent(
+          new Event('hidden.bs.modal'),
+        );
+
+        expect(abrirC).toHaveBeenCalledTimes(1);
+      } finally {
+        resetClosingSerial();
+        modalA.remove();
+        modalB.remove();
+      }
+    });
+
+    it('ordem FIFO durante fechamentos sucessivos: callbacks executam na ordem de agendamento', () => {
+      const modalA = document.createElement('div');
+      const modalB = document.createElement('div');
+
+      document.body.append(modalA, modalB);
+
+      const ordem: string[] = [];
+
+      try {
+        beginModalClosing(modalA);
+
+        // Três aberturas agendadas na ordem: a primeira inicia um novo
+        // fechamento (B) durante a liberação.
+        scheduleWhenModalsReady(() => {
+          ordem.push('primeiro');
+          beginModalClosing(modalB);
+        });
+        scheduleWhenModalsReady(() => ordem.push('segundo'));
+        scheduleWhenModalsReady(() => ordem.push('terceiro'));
+
+        modalA.dispatchEvent(new Event('hidden.bs.modal'));
+
+        // Só o primeiro executa: a nova pendência (B) bloqueia o drain.
+        expect(ordem).toEqual(['primeiro']);
+
+        modalB.dispatchEvent(new Event('hidden.bs.modal'));
+
+        // Os demais executam na ordem de agendamento (FIFO).
+        expect(ordem).toEqual(['primeiro', 'segundo', 'terceiro']);
+      } finally {
+        resetClosingSerial();
+        modalA.remove();
+        modalB.remove();
+      }
+    });
+
+    it('holdModalQueue retém a fila durante a destruição controlada e a liberação reavalia o drain', () => {
+      beginModalClosing(element);
+
+      // 1) Retenção ativa durante a destruição controlada de um modal.
+      const release = holdModalQueue();
+
+      // 2) Abertura agendada: a fila está bloqueada (pendência + hold) →
+      //    o callback permanece agendado.
+      let opened = false;
+      const cancel = scheduleWhenModalsReady(() => (opened = true));
+      expect(opened).toBeFalse();
+
+      // 3) Liberação da pendência de fechamento: NÃO drena — o hold de
+      //    teardown ainda mantém a fila bloqueada.
+      element.dispatchEvent(new Event('hidden.bs.modal'));
+      expect(opened).toBeFalse();
+
+      // 4) Liberação da retenção: o drain reavalia e executa o callback.
+      release();
+      expect(opened).toBeTrue();
+
+      // Idempotência: liberação repetida não reexecuta.
+      release();
+      expect(opened).toBeTrue();
+      expect(() => cancel()).not.toThrow();
+
+      // Fila livre após a liberação: novo agendamento é imediato.
+      let opened2 = false;
+      scheduleWhenModalsReady(() => (opened2 = true));
+      expect(opened2).toBeTrue();
+    });
+
+    it('holdModalQueue bloqueia agendamentos novos mesmo sem pendência de fechamento', () => {
+      // Fila livre, porém retenção de teardown ativa: um agendamento NÃO
+      // executa de imediato — espera a finalização segura do teardown.
+      const release = holdModalQueue();
+
+      let opened = false;
+      scheduleWhenModalsReady(() => (opened = true));
+      expect(opened).toBeFalse();
+
+      release();
+      expect(opened).toBeTrue();
+    });
+
     it('callback que inicia novo fechamento durante a liberação: o próximo agendamento aguarda o hidden correspondente', () => {
       jasmine.clock().install();
       try {
@@ -603,29 +733,33 @@ describe('bootstrap-modal', () => {
           //    hidden.bs.modal, não de recuperação por timeout).
           beginModalClosing(element);
 
-          // 2) Abertura de B agendada; o callback inicia um NOVO fechamento
-          //    (do elemento B) durante a liberação da fila — cenário real
-          //    (fechamento do modal de sucesso antes do próximo).
+          // 2) Abertura de B agendada; o callback executa a "abertura" e
+          //    IMEDIATAMENTE inicia um NOVO fechamento (do elemento B)
+          //    durante a liberação da fila — cenário real do item 3 (o
+          //    modal sucessor já fecha antes do próximo da fila).
           let openedB = false;
           scheduleWhenModalsReady(() => {
             openedB = true;
             beginModalClosing(elementB);
           });
 
-          // 3) Liberação da fila via hidden de A: o callback executa e
-          //    coloca B em fechamento (nova geração de fechamento).
-          element.dispatchEvent(new Event('hidden.bs.modal'));
-          expect(openedB).toBeTrue();
-
-          // 4) Regressão: a liberação da geração ANTIGA não pode ter sido
-          //    reutilizada pelo novo fechamento — um novo agendamento fica
-          //    RETIDO até o hidden de B.
+          // 3) Próximo agendamento da fila (C), registrado ANTES da
+          //    liberação: pertence à fila e não pode ser perdido.
           let openedC = false;
           scheduleWhenModalsReady(() => (openedC = true));
+
+          // 4) Liberação da fila via hidden de A: o callback de B executa e
+          //    coloca B em fechamento (nova geração) — o drain é
+          //    interrompido e C permanece na fila (não executa fora de
+          //    hora, mesmo com a liberação da geração antiga já emitida).
+          element.dispatchEvent(new Event('hidden.bs.modal'));
+          expect(openedB).toBeTrue();
+          expect(openedC).toBeFalse();
           jasmine.clock().tick(400);
           expect(openedC).toBeFalse();
 
-          // 5) Hidden de B (o fechamento correspondente) libera C.
+          // 5) Hidden de B (o fechamento correspondente ao novo agendamento)
+          //    libera C — exatamente uma vez.
           elementB.dispatchEvent(new Event('hidden.bs.modal'));
           expect(openedC).toBeTrue();
         } finally {
@@ -719,6 +853,52 @@ describe('bootstrap-modal', () => {
       dispatchModalDisposed(element);
       expect(phases).toEqual(['hide', 'hidden', 'disposed']);
       expect(completed).toBeTrue();
+    });
+
+    it('emite show no show.bs.modal e shown no shown.bs.modal do elemento', () => {
+      const phases: string[] = [];
+      modalLifecycleEvents(element).subscribe((phase) => phases.push(phase));
+
+      element.dispatchEvent(new Event('show.bs.modal'));
+      element.dispatchEvent(new Event('shown.bs.modal'));
+      expect(phases).toEqual(['show', 'shown']);
+    });
+
+    it('show CANCELADO (defaultPrevented) não notifica a fase opening', () => {
+      const phases: string[] = [];
+      modalLifecycleEvents(element).subscribe((phase) => phases.push(phase));
+
+      const showEvent = new Event('show.bs.modal', { cancelable: true });
+      showEvent.preventDefault();
+      element.dispatchEvent(showEvent);
+      element.dispatchEvent(new Event('shown.bs.modal'));
+
+      // O show cancelado não gera fase; o shown (transição concluída de
+      // fato) continua sendo observado.
+      expect(phases).toEqual(['shown']);
+    });
+
+    it('hide CANCELADO (defaultPrevented) não notifica a fase closing', () => {
+      const phases: string[] = [];
+      modalLifecycleEvents(element).subscribe((phase) => phases.push(phase));
+
+      const hideEvent = new Event('hide.bs.modal', { cancelable: true });
+      hideEvent.preventDefault();
+      element.dispatchEvent(hideEvent);
+
+      expect(phases).toEqual([]);
+    });
+
+    it('sequência completa: show → shown → hide → hidden emite as quatro fases', () => {
+      const phases: string[] = [];
+      modalLifecycleEvents(element).subscribe((phase) => phases.push(phase));
+
+      element.dispatchEvent(new Event('show.bs.modal'));
+      element.dispatchEvent(new Event('shown.bs.modal'));
+      element.dispatchEvent(new Event('hide.bs.modal'));
+      element.dispatchEvent(new Event('hidden.bs.modal'));
+
+      expect(phases).toEqual(['show', 'shown', 'hide', 'hidden']);
     });
 
     it('para de observar após unsubscribe', () => {

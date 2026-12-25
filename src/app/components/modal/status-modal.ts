@@ -14,10 +14,11 @@ import { CommonModule } from '@angular/common';
 import { AccessibleModal } from '../../directives/accessible-modal';
 import {
   BootstrapModalLike,
+  ModalPhase,
   beginModalClosing,
   consumeAuthorizedClose,
   createBootstrapModal,
-  dispatchModalDisposed,
+  disposeModalSafely,
   hasAuthorizedClose,
   markAuthorizedClose,
   modalLifecycleEvents,
@@ -97,15 +98,18 @@ export class StatusModal implements AfterViewInit, OnDestroy {
   private modalInstance: BootstrapModalLike | null = null;
 
   /**
-   * Recursos do body (backdrop e bloqueio de rolagem) criados pelo
-   * Bootstrap para ESTE modal. São coordenados na destruição: o
-   * `dispose()` da instância não garante essa limpeza quando a transição
-   * de fechamento está em andamento.
+   * Fase real do ciclo de vida do Bootstrap para este modal. Coordena a
+   * destruição segura (`disposeModalSafely`): a instância só é descartada
+   * quando a transição em andamento termina (nenhum callback assíncrono
+   * acessa uma instância destruída).
    */
-  private bodyResources: HTMLElement[] = [];
+  private modalPhase: ModalPhase = 'hidden';
 
   /** Cancelamento de abertura agendada (se o componente for destruído). */
   private cancelScheduledOpen?: () => void;
+
+  /** Marca a destruição do componente: bloqueia open() posteriores. */
+  private destroyed = false;
 
   private readonly destroyRef = inject(DestroyRef);
 
@@ -113,69 +117,62 @@ export class StatusModal implements AfterViewInit, OnDestroy {
     const element = this.modalElement.nativeElement;
     this.modalInstance = createBootstrapModal(element);
 
-    // Coordenação por fases do serial de fechamento:
-    // - `hide.bs.modal` → inicia o fechamento (beginModalClosing marca o
-    //   serial como pendente ANTES da animação terminar). Todo fechamento
+    // Coordenação por fases do ciclo de vida (fases reais do Bootstrap):
+    // - `show`/`shown` → transições de abertura (a fase intermediária só
+    //   existe quando o evento não foi cancelado);
+    // - `hide` → inicia o fechamento (beginModalClosing marca o serial
+    //   como pendente ANTES da animação terminar). Todo fechamento
     //   efetivamente não cancelado entra na coordenação, inclusive o
     //   programático: a autorização apenas permite que o evento ULTRAPASSE
     //   o bloqueio — não dispensa a coordenação do ciclo de vida.
-    // - `hidden.bs.modal` → sincroniza a visibilidade; a liberação da fila
-    //   é feita pelo serial no mesmo evento hidden deste elemento.
-    // A marca de autorização é consumida aqui para não interferir em hides
-    // posteriores — consumir não interrompe a coordenação em andamento.
-    // Listeners por elemento: o ciclo de outro modal nunca interfere.
+    // - `hidden` → sincroniza a visibilidade; a liberação da fila é feita
+    //   pelo serial no mesmo evento hidden deste elemento.
+    // - `disposed` → finalização segura da instância (destruição do
+    //   componente coordenada com o ciclo de vida).
+    // A marca de autorização é consumida no hide para não interferir em
+    // hides posteriores. Listeners por elemento: o ciclo de outro modal
+    // nunca interfere.
     modalLifecycleEvents(element)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((phase) => {
-        if (phase === 'hide') {
-          consumeAuthorizedClose(element);
-          beginModalClosing(element);
-          return;
+        switch (phase) {
+          case 'show':
+            this.modalPhase = 'opening';
+            break;
+
+          case 'shown':
+            this.modalPhase = 'shown';
+            break;
+
+          case 'hide':
+            this.modalPhase = 'closing';
+
+            consumeAuthorizedClose(element);
+            beginModalClosing(element);
+            break;
+
+          case 'hidden':
+            this.modalPhase = 'hidden';
+            this.visivel.set(false);
+            break;
+
+          case 'disposed':
+            this.modalPhase = 'hidden';
+            this.visivel.set(false);
+            break;
         }
-        if (phase === 'disposed') {
-          // Destruição durante uma transição do Bootstrap em andamento: o
-          // hidden nunca chegará. A limpeza dos recursos do body é
-          // coordenada aqui (após o dispose da instância) e a fila é
-          // liberada pelo evento disposed — sem este caminho, um
-          // componente destruído no meio do fechamento deixaria o body com
-          // a rolagem bloqueada.
-          this.cleanupBodyResources();
-          return;
-        }
-        this.visivel.set(false);
       });
-  }
-
-  /** Registra os recursos do body criados pelo Bootstrap na abertura. */
-  private captureBodyResources(): void {
-    this.bodyResources = Array.from(
-      document.body.querySelectorAll<HTMLElement>('.modal-backdrop'),
-    );
-    if (document.body.classList.contains('modal-open')) {
-      this.bodyResources.push(document.body);
-    }
-  }
-
-  /**
-   * Remove SOMENTE os recursos do body criados para este modal (backdrops
-   * registrados na abertura e o bloqueio de rolagem). Não limpa o body de
-   * forma indiscriminada: outros modais abertos mantêm seus recursos.
-   */
-  private cleanupBodyResources(): void {
-    for (const resource of this.bodyResources) {
-      if (resource === document.body) {
-        document.body.classList.remove('modal-open');
-        document.body.style.removeProperty('overflow');
-        document.body.style.removeProperty('padding-right');
-      } else {
-        resource.remove();
-      }
-    }
-    this.bodyResources = [];
   }
 
   /** Abre o modal com título e mensagem, respeitando a fila de fechamento. */
   open(title: string, message: string): void {
+    // Componente destruído: nenhuma operação posterior pode abrir o modal.
+    if (this.destroyed) return;
+
+    // Abertura em andamento/concluída: show() duplicado seria ignorado pelo
+    // Bootstrap — ignora.
+    if (this.modalPhase === 'opening' || this.modalPhase === 'shown') return;
+
     this.title.set(title);
     this.message.set(message);
 
@@ -192,9 +189,6 @@ export class StatusModal implements AfterViewInit, OnDestroy {
       this.cancelScheduledOpen = undefined;
       this.visivel.set(true);
       this.modalInstance?.show();
-      // Recursos do body (backdrop/bloqueio de rolagem) já criados pelo
-      // show(): registrados para coordenação na destruição.
-      this.captureBodyResources();
       sincrono = true;
     });
     if (sincrono) {
@@ -213,12 +207,18 @@ export class StatusModal implements AfterViewInit, OnDestroy {
    * pela coordenação do ciclo de vida (beginModalClosing).
    */
   close(): void {
+    if (this.destroyed) return;
+
     if (this.cancelScheduledOpen) {
       this.cancelScheduledOpen();
       this.cancelScheduledOpen = undefined;
       return;
     }
 
+    // O fechamento programático autorizado segue DIRETO para o hide():
+    // a coordenação do ciclo de vida (serial de fechamento) é iniciada no
+    // hide.bs.modal do componente e a fila só libera no hidden do mesmo
+    // elemento — não se espera a fase da transição.
     const element = this.modalElement.nativeElement;
     markAuthorizedClose(element);
     this.modalInstance?.hide();
@@ -233,16 +233,25 @@ export class StatusModal implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    // Marca a destruição ANTES de cancelar: o finalize seguro da
+    // transição em andamento não pode disparar novos fechamentos.
+    this.destroyed = true;
+
     // Cancela abertura agendada se ainda não disparou.
     this.cancelScheduledOpen?.();
+    this.cancelScheduledOpen = undefined;
 
-    // Dispose da instância: remove backdrop e classes do body deste modal
-    // sem afetar outros modais que possam estar abertos.
-    this.modalInstance?.dispose();
-    // Destruição coordenada com o ciclo de vida: o evento disposed permite
-    // que o observer finalize a limpeza dos recursos do body deste modal
-    // (necessária quando o dispose ocorre no meio de uma transição, em que
-    // o hidden nunca chega) e libere a fila de fechamento do serial.
-    dispatchModalDisposed(this.modalElement.nativeElement);
+    // Destruição coordenada com o ciclo de vida do Bootstrap: a instância
+    // só é descartada quando a transição em andamento termina (nenhum
+    // callback assíncrono acessa uma instância destruída). Os listeners de
+    // finalização sobrevivem à destruição do componente (não são vinculados
+    // ao DestroyRef).
+    disposeModalSafely(
+      this.modalElement.nativeElement,
+      this.modalInstance,
+      this.modalPhase,
+    );
+
+    this.modalInstance = null;
   }
 }

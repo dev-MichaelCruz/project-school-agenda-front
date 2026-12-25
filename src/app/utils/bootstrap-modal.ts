@@ -108,10 +108,10 @@ export function consumeAuthorizedClose(element: HTMLElement): boolean {
  *
  * Cada fechamento recebe uma `generation` própria (identidade): timers e
  * eventos são sempre verificados contra a geração vigente — um timer
- * antigo nunca libera uma operação mais recente. A geração também é
- * capturada por cada callback agendado: se um callback inicia um NOVO
- * fechamento durante a liberação (nova geração), um release tardio da
- * geração antiga não o dispara.
+ * antigo nunca libera uma operação mais recente. Os callbacks agendados,
+ * por sua vez, pertencem à fila (não à geração): se um callback inicia um
+ * NOVO fechamento durante a liberação, os demais permanecem na fila até a
+ * liberação correspondente (drain FIFO com reavaliação do estado).
  *
  * A recuperação de instância ABANDONADA é PERIÓDICA (ciclo de
  * `ABANDONED_RECOVERY_MS`) enquanto o fechamento permanece pendente: uma
@@ -140,6 +140,52 @@ const closingSerial: {
   safety: undefined,
   pendingOpens: [],
 };
+
+/**
+ * Retenção temporária da fila durante a destruição CONTROLADA de um modal
+ * (`disposeModalSafely`): enquanto houver um teardown em andamento, a fila
+ * não libera — um timer de recuperação ou um elemento desconectado não
+ * encerram um fechamento que já está sendo finalizado de forma segura.
+ * Cada retenção recebe um token próprio (`holdModalQueue`) e, ao ser
+ * liberada, o drain da fila é reavaliado.
+ */
+const teardownHolds = new Set<symbol>();
+
+/** Guarda de reentrância do drain (um callback nunca reentra no loop). */
+let draining = false;
+
+/**
+ * A fila está bloqueada? Pendência de fechamento em andamento OU retenção
+ * de teardown ativo — o estado é sempre consultado ANTES de cada callback.
+ */
+function isQueueBlocked(): boolean {
+  return closingSerial.pending || teardownHolds.size > 0;
+}
+
+/**
+ * Drena a fila de aberturas agendadas: executa os callbacks pendentes um a
+ * um (FIFO), consultando o estado ATUAL da fila antes de cada callback. Se
+ * um callback inicia um novo fechamento (nova pendência) ou uma retenção de
+ * teardown é ativada, os callbacks REMANESCENTES permanecem na fila — não
+ * são descartados nem executados fora de hora.
+ *
+ * A reentrância é impossível: `draining` é reposto no `finally` e um
+ * callback que tente iniciar outro drain retorna imediatamente.
+ */
+function drainPendingOpens(): void {
+  if (draining || isQueueBlocked()) return;
+
+  draining = true;
+
+  try {
+    while (!isQueueBlocked() && closingSerial.pendingOpens.length > 0) {
+      const callback = closingSerial.pendingOpens.shift();
+      callback?.();
+    }
+  } finally {
+    draining = false;
+  }
+}
 
 /**
  * Informa ao serial que o modal `element` entrou em fase de fechamento
@@ -246,14 +292,33 @@ function releaseClosing(element: HTMLElement, generation: number): void {
   clearTimeout(closingSerial.safety);
   closingSerial.safety = undefined;
 
-  // Notificação da fila CENTRAL de aberturas: os callbacks são copiados
-  // antes da execução (um callback agendado dentro de outro não reentra
-  // nesta liberação) e executam uma única vez — sem listener individual
-  // nos elementos, o callback não pode se perder em fechamentos
-  // substituídos nem disparar duas vezes.
-  const pending = closingSerial.pendingOpens;
-  closingSerial.pendingOpens = [];
-  for (const open of pending) open();
+  // Notificação da fila CENTRAL de aberturas via drain FIFO: cada callback
+  // é removido da fila ANTES da execução e o estado da fila é reavaliado a
+  // cada iteração — se um callback inicia outro fechamento (nova pendência),
+  // os demais callbacks permanecem na fila até a liberação correspondente
+  // (nada é perdido nem executado fora de hora).
+  drainPendingOpens();
+}
+
+/**
+ * Retém a fila de aberturas durante a destruição controlada de um modal
+ * (`disposeModalSafely`): enquanto houver retenção ativa, a fila não libera
+ * — nem eventos, nem timers de recuperação liberam prematuramente um
+ * teardown controlado.
+ *
+ * A função retornada libera a retenção deste token específico (idempotente:
+ * chamadas repetidas não têm efeito) e, se a fila deixou de estar bloqueada,
+ * reavalia o drain.
+ */
+export function holdModalQueue(): () => void {
+  const token = Symbol();
+  teardownHolds.add(token);
+
+  return (): void => {
+    if (teardownHolds.delete(token)) {
+      drainPendingOpens();
+    }
+  };
 }
 
 /** Remove o listener do elemento usando a mesma instância do registro. */
@@ -289,6 +354,11 @@ export function resetClosingSerial(): void {
   // Os callbacks de abertura pendentes pertencem à fila: o reset os descarta
   // junto com a pendência (nenhuma liberação futura os executa).
   closingSerial.pendingOpens = [];
+  // Retenção de teardown e guarda de drain também pertencem ao estado da
+  // fila: o reset os reinicializa (nenhum hold órfão bloqueia a fila de um
+  // teste/operação seguinte).
+  teardownHolds.clear();
+  draining = false;
 }
 
 /**
@@ -300,13 +370,15 @@ const noop = (): void => {};
 
 /**
  * Agenda `action` respeitando a fila de fechamento. Se nenhum modal está
- * fechando, executa imediatamente (comportamento síncrono preservado); caso
- * contrário, dispara após o `hidden.bs.modal` do modal em fechamento ou,
- * em último caso, no timeout de segurança do serial.
+ * fechando (nem retenção de teardown ativa), executa imediatamente
+ * (comportamento síncrono preservado); caso contrário, o callback entra na
+ * coleção central e é executado pelo drain FIFO da liberação do serial
+ * (hidden.bs.modal do elemento em fechamento, destruição ou recuperação de
+ * instância abandonada).
  *
- * Retorna uma função de cancelamento: se o componente for destruído antes
- * de a ação disparar, o callback é descartado (evita show() em elemento
- * removido do DOM).
+ * Retorna uma função de cancelamento individual: se o componente for
+ * destruído antes de a ação disparar, o callback é removido da fila
+ * (evita show() em elemento removido do DOM).
  */
 export function scheduleWhenModalsReady(action: () => void): () => void {
   // A decisão de liberação é CENTRALIZADA no serial de fechamento: este
@@ -314,9 +386,9 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
   // pendentes — sem listeners individuais nos elementos, sem timer próprio
   // e sem execução independente do `hidden.bs.modal` do elemento em
   // fechamento (o decurso do tempo não autoriza a abertura).
-  if (!closingSerial.pending) {
-    // Nenhum fechamento em andamento: executa já, mantendo o contrato
-    // síncrono (o caller conta com show() imediato).
+  if (!isQueueBlocked()) {
+    // Nenhum fechamento em andamento (nem retenção de teardown): executa já,
+    // mantendo o contrato síncrono (o caller conta com show() imediato).
     action();
     return noop;
   }
@@ -325,55 +397,78 @@ export function scheduleWhenModalsReady(action: () => void): () => void {
 
   // Callback registrado na coleção CENTRAL: pertence à fila, não ao elemento
   // capturado no agendamento. Quando a liberação ocorre (hidden do elemento
-  // atual, destruição ou recuperação de instância abandonada), TODOS os
-  // callbacks pendentes são notificados — a substituição de um fechamento
+  // atual, destruição ou recuperação de instância abandonada), o drain
+  // FIFO executa os callbacks pendentes — a substituição de um fechamento
   // não perde callbacks agendados e eventos de fechamentos antigos não os
-  // disparam.
-  //
-  // A geração do fechamento em andamento é capturada no AGENDAMENTO: se o
-  // callback inicia um NOVO fechamento durante a própria liberação (nova
-  // geração de fechamento), um release tardio da geração ANTIGA não pode
-  // dispará-lo de novo nem liberar a operação mais recente.
-  const scheduledGeneration = closingSerial.generation;
-  const onRelease = (): void => {
+  // disparam. O callback marca-se como executado ANTES de chamar a ação:
+  // mesmo se a ação disparar outro fechamento (nova pendência), este
+  // callback nunca é reexecutado.
+  const callback = (): void => {
     if (cancelled) return;
-    if (closingSerial.pending && closingSerial.generation !== scheduledGeneration) return;
-    cancel();
+
+    cancelled = true;
     action();
   };
-  closingSerial.pendingOpens.push(onRelease);
 
-  const cancel = (): void => {
+  closingSerial.pendingOpens.push(callback);
+
+  // Fila bloqueada → o callback permanece agendado. Fila livre (ex.: o
+  // fechamento foi liberado entre o push e a chamada) → o drain executa.
+  drainPendingOpens();
+
+  return (): void => {
     if (cancelled) return;
+
     cancelled = true;
+
     // Remoção individual deste callback da coleção central (índice
     // verificado na remoção: outros callbacks podem ter sido adicionados
     // depois).
-    const index = closingSerial.pendingOpens.indexOf(onRelease);
-    if (index !== -1) closingSerial.pendingOpens.splice(index, 1);
-  };
+    const index = closingSerial.pendingOpens.indexOf(callback);
 
-  return cancel;
+    if (index !== -1) {
+      closingSerial.pendingOpens.splice(index, 1);
+    }
+  };
 }
 
 /**
- * Converte os eventos de ciclo de vida `hide.bs.modal` e
- * `hidden.bs.modal` do elemento em um Observable para o componente
- * orquestrar show/hide sem sobrescrever listeners de outros handlers.
+ * Fases reais do ciclo de vida do modal (observáveis via
+ * `modalLifecycleEvents`): a coordenada de destruição segura
+ * (`disposeModalSafely`) precisa saber em que fase o modal está para
+ * finalizar a instância sem deixar callbacks assíncronos do Bootstrap
+ * acessarem uma instância destruída.
+ */
+export type ModalPhase = 'hidden' | 'opening' | 'shown' | 'closing';
+
+/**
+ * Converte os eventos de ciclo de vida do Bootstrap do elemento
+ * (`show.bs.modal`, `shown.bs.modal`, `hide.bs.modal`,
+ * `hidden.bs.modal`) em um Observable para o componente orquestrar
+ * show/hide sem sobrescrever listeners de outros handlers.
  *
  * Os listeners são POR ELEMENTO (sem listeners globais indiscriminados no
  * document): cada modal coordena apenas o próprio ciclo.
  *
+ * Eventos CANCELADOS não geram fase: um `show.bs.modal` ou `hide.bs.modal`
+ * com defaultPrevented não notifica a fase ('opening'/'closing') — a fase
+ * intermediária só existe para a transição que está de fato em andamento.
+ *
  * A fase `disposed` é NOTIFICADA no evento `disposed` do elemento (antes de
- * completar o Observable): quem destrói o modal coordena a limpeza dos
- * recursos do próprio body — backdrop e bloqueio de rolagem criados pelo
- * Bootstrap para ESTE modal. O utilitário não limpa o body diretamente: uma
+ * completar o Observable): a finalização segura da instância é coordenada
+ * por `disposeModalSafely`. O utilitário não limpa o body diretamente: uma
  * limpeza indiscriminada apagaria o estado de outros modais abertos.
  */
 export function modalLifecycleEvents(
   element: HTMLElement,
-): Observable<'hide' | 'hidden' | 'disposed'> {
-  return new Observable<'hide' | 'hidden' | 'disposed'>((subscriber) => {
+): Observable<'show' | 'shown' | 'hide' | 'hidden' | 'disposed'> {
+  return new Observable<'show' | 'shown' | 'hide' | 'hidden' | 'disposed'>((subscriber) => {
+    const show = (event: Event): void => {
+      // Um show CANCELADO não notifica 'show': a transição não começou.
+      if (event.defaultPrevented) return;
+      subscriber.next('show');
+    };
+    const shown = (): void => subscriber.next('shown');
     const hide = (event: Event): void => {
       // Um hide CANCELADO (defaultPrevented=true) nunca completa: o
       // Bootstrap aborta o fechamento e o `hidden.bs.modal` nunca chega.
@@ -386,25 +481,150 @@ export function modalLifecycleEvents(
     };
     const hidden = (): void => subscriber.next('hidden');
     // A destruição é NOTIFICADA como fase 'disposed' ANTES de completar:
-    // o componente coordena a limpeza dos recursos do body (backdrop e
-    // bloqueio de rolagem) nesta fase — sem o evento, o dispose do
-    // componente durante o fechamento deixaria o body com a rolagem
-    // bloqueada.
+    // quem destrói o modal coordena a finalização segura da instância
+    // (disposeModalSafely) nesta fase.
     const destroyed = (): void => {
       subscriber.next('disposed');
       subscriber.complete();
     };
 
+    element.addEventListener('show.bs.modal', show);
+    element.addEventListener('shown.bs.modal', shown);
     element.addEventListener('hide.bs.modal', hide);
     element.addEventListener('hidden.bs.modal', hidden);
     element.addEventListener('disposed', destroyed);
 
     return () => {
+      element.removeEventListener('show.bs.modal', show);
+      element.removeEventListener('shown.bs.modal', shown);
       element.removeEventListener('hide.bs.modal', hide);
       element.removeEventListener('hidden.bs.modal', hidden);
       element.removeEventListener('disposed', destroyed);
     };
   });
+}
+
+/**
+ * Finaliza SEGURAMENTE a instância Bootstrap durante a destruição do
+ * componente Angular, respeitando a fase real do ciclo de vida:
+ *
+ * - `hidden`: a instância já está fechada — dispose direto e notificação
+ *   `disposed` (nenhuma limpeza adicional do body é necessária: o próprio
+ *   Bootstrap já restaurou backdrop/rolagem no hidden).
+ * - `shown`: o modal está aberto — fecha de forma AUTORIZADA e espera o
+ *   `hidden.bs.modal` para dispose e remoção do elemento (o ciclo completo
+ *   de fechamento é quem limpa os recursos do body; limpar na destruição
+ *   interferiria em outros modais).
+ * - `opening`: uma abertura assíncrona está em andamento — o hide() do
+ *   Bootstrap seria IGNORADO enquanto a transição não termina; espera o
+ *   `shown.bs.modal` para solicitar o fechamento autorizado.
+ * - `closing`: o fechamento já está em andamento — apenas aguarda o
+ *   `hidden.bs.modal` antes de descartar a instância.
+ *
+ * Os listeners de finalização NÃO são vinculados ao DestroyRef do
+ * componente: precisam sobreviver à destruição Angular (o finalize roda
+ * quando o Bootstrap termina a transição, depois do ngOnDestroy). O
+ * fechamento durante o teardown é AUTORIZADO (a marca dispensa o bloqueio
+ * de operações pendentes, mesmo com pending ainda ativo no elemento).
+ *
+ * A fila de aberturas é RETIDA (`holdModalQueue`) até a finalização real:
+ * nem um timer de recuperação nem a desconexão do elemento liberam
+ * prematuramente um teardown controlado — o drain só reavalia quando a
+ * retenção é liberada no finalize.
+ */
+export function disposeModalSafely(
+  element: HTMLElement,
+  instance: BootstrapModalLike | null,
+  phase: ModalPhase,
+): void {
+  if (!instance) {
+    dispatchModalDisposed(element);
+    return;
+  }
+
+  if (phase === 'hidden') {
+    instance.dispose();
+    dispatchModalDisposed(element);
+    return;
+  }
+
+  const releaseQueue = holdModalQueue();
+
+  // Guarda de finalização única: eventos de finalização de um teardown já
+  // FINALIZADO nunca são reprocessados — um novo fechamento iniciado no
+  // elemento depois do finalize não é tratado por este teardown.
+  let finalized = false;
+
+  const hide = (): void => {
+    // Teardown já finalizado: não inicia novo fechamento.
+    if (finalized) return;
+
+    markAuthorizedClose(element);
+
+    try {
+      instance.hide();
+    } finally {
+      consumeAuthorizedClose(element);
+    }
+  };
+
+  const finalize = (): void => {
+    if (finalized) return;
+
+    finalized = true;
+
+    try {
+      instance.dispose();
+
+      // O Bootstrap pode recolocar um modal no body
+      // enquanto termina uma abertura assíncrona.
+      // Remover esse elemento após sua finalização.
+      element.remove();
+    } finally {
+      // Cleanup do elemento (listeners do finalize e retenção da fila):
+      // ANTES da notificação — um listener do componente sobrevivente
+      // (ex.: serial de fechamento de outro modal) nunca é acionado por
+      // um teardown já finalizado.
+      element.removeEventListener('hidden.bs.modal', finalize);
+      element.removeEventListener('shown.bs.modal', hide);
+
+      dispatchModalDisposed(element);
+      releaseQueue();
+    }
+  };
+
+  // Listeners de finalização SEM `once`: a remoção é explícita e completa
+  // no finalize (cleanup total do elemento, inclusive no caminho de
+  // exceção do dispose). `once` não é confiável como único mecanismo de
+  // cleanup.
+  element.addEventListener('hidden.bs.modal', finalize);
+
+  switch (phase) {
+    case 'opening':
+      // Abertura assíncrona em andamento: hide() seria ignorado pelo
+      // Bootstrap até a transição terminar — fecha no shown.
+      element.addEventListener('shown.bs.modal', hide);
+      break;
+
+    case 'shown':
+      // Modal aberto: fecha agora (autorizado) e finaliza no hidden.
+      hide();
+      break;
+
+    case 'closing':
+      // A transição já está em andamento: aguarda o hidden do ciclo em
+      // curso. Um hidden bs posterior (ex.: um novo fechamento iniciado
+      // no elemento após o finalize) não reprocessa este teardown.
+      element.addEventListener(
+        'hidden.bs.modal',
+        () => {
+          if (finalized) return;
+          finalize();
+        },
+        { once: true },
+      );
+      break;
+  }
 }
 
 /** Dispara o evento nativo `disposed` no elemento do modal. */
