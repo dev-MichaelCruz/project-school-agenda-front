@@ -329,6 +329,79 @@ describe('Modais compartilhados — sequência real', () => {
       expect(statusModal.visivel()).toBeTrue();
       expect(confirmModal.visivel()).toBeTrue(); // modal de confirmação permanece aberto
     });
+
+    it('fechamento ADIADO durante a abertura bloqueia a fila: o sucesso só abre após o hidden da confirmação', () => {
+      jasmine.clock().install();
+      try {
+        const confirmElement = (fixture.nativeElement as HTMLElement)
+          .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+        const hostComponent = fixture.componentInstance;
+        const confirmModal = hostComponent.confirm as ConfirmModal;
+        const statusModal = hostComponent.status as StatusModal;
+
+        // 1) Abertura em andamento (fase 'opening'): close() ADIA o hide
+        //    para o shown.bs.modal.
+        confirmModal.open();
+        expect(calls).toEqual(['show']);
+        confirmModal.close();
+        expect(calls).toEqual(['show']);
+
+        // 2) Abertura do modal de sucesso IMEDIATAMENTE após o close(): a
+        //    fila está bloqueada pelo fechamento adiado (holdModalQueue) —
+        //    o sucesso NÃO abre: o modal de confirmação ainda está visível.
+        statusModal.open('Sucesso', 'Registro excluído.');
+        expect(calls).toEqual(['show']);
+        expect(statusModal.visivel()).toBeFalse();
+
+        // 3) Decurso de tempo não libera o fechamento adiado.
+        jasmine.clock().tick(400);
+        expect(calls).toEqual(['show']);
+        expect(statusModal.visivel()).toBeFalse();
+
+        // 4) shown.bs.modal da confirmação: o hide autorizado é solicitado
+        //    EXATAMENTE UMA VEZ e o bloqueio temporário é liberado — a
+        //    coordenação passa a ser o serial de fechamento (beginModalClosing).
+        confirmElement.dispatchEvent(new Event('shown.bs.modal', { bubbles: true }));
+        expect(calls).toEqual(['show', 'hide']);
+
+        // 5) O sucesso continua fechado até o hidden da confirmação.
+        expect(statusModal.visivel()).toBeFalse();
+
+        // 6) hidden.bs.modal da confirmação: o sucesso abre EXATAMENTE uma
+        //    vez (liberação única, sem abertura prematura antes do hidden).
+        confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
+        expect(calls).toEqual(['show', 'hide', 'show']);
+        expect(statusModal.visivel()).toBeTrue();
+      } finally {
+        jasmine.clock().uninstall();
+      }
+    });
+
+    it('múltiplos close() durante a abertura não adquiram bloqueios adicionais', () => {
+      const confirmElement = (fixture.nativeElement as HTMLElement)
+        .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
+      const hostComponent = fixture.componentInstance;
+      const confirmModal = hostComponent.confirm as ConfirmModal;
+      const statusModal = hostComponent.status as StatusModal;
+
+      // close() repetido durante a abertura: um único fechamento adiado.
+      confirmModal.open();
+      confirmModal.close();
+      confirmModal.close();
+      confirmModal.close();
+      expect(calls).toEqual(['show']);
+
+      // shown: hide solicitado exatamente UMA vez e a retenção liberada.
+      confirmElement.dispatchEvent(new Event('shown.bs.modal', { bubbles: true }));
+      expect(calls).toEqual(['show', 'hide']);
+
+      // hidden: liberação normal da fila — se houvesse retenção duplicada,
+      // o sucesso não abriria (a fila permaneceria bloqueada para sempre).
+      confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
+      statusModal.open('Sucesso', 'Registro excluído.');
+      expect(calls).toEqual(['show', 'hide', 'show']);
+      expect(statusModal.visivel()).toBeTrue();
+    });
   });
 
   describe('sequência confirmar → sucesso em gerenciar-turmas', () => {
@@ -626,8 +699,12 @@ describe('Modais compartilhados — sequência real', () => {
     // timing controlável pelo teste (sem jasmine.clock, que pausaria os
     // timers reais agendados pelo fake).
     // ─────────────────────────────────────────────────────────────────────
+    /** Transições pendentes do fake — concluídas pelo teste via completeNextTransition(). */
+    let transitions: (() => void)[] = [];
+
     function installTransitionFakeBootstrap(): void {
       calls = [];
+      transitions = [];
       class TransitionFakeModal {
         private readonly element: HTMLElement;
         constructor(element: HTMLElement) {
@@ -645,27 +722,30 @@ describe('Modais compartilhados — sequência real', () => {
           this.element.classList.add('show');
           this.element.style.display = 'block';
           this.element.dispatchEvent(new Event('show.bs.modal'));
-          // Abertura assíncrona: o shown chega após a "animação".
-          setTimeout(() => {
+          // Abertura assíncrona FIEL e determinística: o shown.bs.modal não
+          // chega sozinho — ele fica pendente até o teste concluir a
+          // transição via completeNextTransition().
+          transitions.push(() => {
             this.element.dispatchEvent(new Event('shown.bs.modal'));
-          }, 150);
+          });
         }
         hide(): void {
           calls.push('hide');
           const evt = new Event('hide.bs.modal', { cancelable: true, bubbles: true });
           this.element.dispatchEvent(evt);
           if (evt.defaultPrevented) return;
-          // Fechamento assíncrono: o hidden chega após a "animação" — com
-          // a limpeza dos recursos do body (como o Bootstrap real faz no
-          // fim da transição).
-          setTimeout(() => {
+          // Fechamento assíncrono FIEL e determinístico: a limpeza dos
+          // recursos do body e o hidden.bs.modal ficam pendentes até o teste
+          // concluir a transição — sem timers reais, o que tornava o fake
+          // sensível à carga da máquina (flakiness).
+          transitions.push(() => {
             this.element.classList.remove('show');
             this.element.style.display = 'none';
             document.body.classList.remove('modal-open');
             document.body.style.removeProperty('overflow');
             document.querySelectorAll('.modal-backdrop').forEach((b) => b.remove());
             this.element.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
-          }, 150);
+          });
         }
         dispose(): void { calls.push('dispose'); }
         on(): void { /* eventos são simulados via dispatch no elemento */ }
@@ -674,9 +754,10 @@ describe('Modais compartilhados — sequência real', () => {
       (globalThis as { bootstrap?: unknown }).bootstrap = { Modal: TransitionFakeModal } as unknown as BootstrapGlobal;
     }
 
-    /** Aguarda os timers reais do fake (transições do Bootstrap). */
-    function wait(ms: number): Promise<void> {
-      return new Promise((resolve) => setTimeout(resolve, ms));
+    /** Conclui a transição pendente do fake (shown ou hidden) — de forma determinística. */
+    function completeNextTransition(): void {
+      const next = transitions.shift();
+      next?.();
     }
 
     let fixture: ComponentFixture<TransitionHostComponent>;
@@ -720,17 +801,17 @@ describe('Modais compartilhados — sequência real', () => {
       const confirmElement = (fixture.nativeElement as HTMLElement)
         .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
 
-      // 1) Abrir e aguardar a conclusão da abertura (shown).
+      // 1) Abrir e concluir a abertura: o teste despacha o shown.bs.modal
+      //    (fase 'shown').
       confirmModal.open();
       expect(calls).toContain('show');
-      await wait(250);
+      completeNextTransition();
       expect(confirmElement.classList.contains('show')).toBeTrue();
 
       // 2) Solicitar fechamento autorizado e aguardar o início da
       //    transição (hide.bs.modal → fase 'closing').
       confirmModal.close();
       expect(calls).toContain('hide');
-      await wait(10);
 
       // 3) Destruir o componente ANTES do hidden.bs.modal — a transição
       //    de fechamento ainda está em andamento. A instância NÃO é
@@ -738,10 +819,10 @@ describe('Modais compartilhados — sequência real', () => {
       //    uma instância destruída.
       expect(() => fixture.destroy()).not.toThrow();
 
-      // 4) Aguardar a conclusão assíncrona da transição: o finalize seguro
-      //    só então descarta a instância (nenhum callback do Bootstrap
-      //    acessa a instância destruída — sem exceção).
-      await wait(300);
+      // 4) Concluir a transição: o finalize seguro só então descarta a
+      //    instância (nenhum callback do Bootstrap acessa a instância
+      //    destruída — sem exceção).
+      completeNextTransition();
       expect(calls).toContain('dispose');
 
       // 5) Nenhum backdrop órfão permanece no body e a destruição não
@@ -750,13 +831,11 @@ describe('Modais compartilhados — sequência real', () => {
       expect(document.querySelectorAll('.modal-backdrop').length).toBe(0);
     });
 
-    it('close() durante a abertura: aguarda o shown antes de solicitar o hide', async () => {
+    it('close() durante a abertura: aguarda o shown antes de solicitar o hide', () => {
       const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
-      const confirmElement = (fixture.nativeElement as HTMLElement)
-        .querySelector('app-confirm-modal .modal.fade') as HTMLElement;
 
-      // 1) Abertura em andamento (show disparado; o shown chega após a
-      //    "animação" do fake — fase 'opening').
+      // 1) Abertura em andamento (show disparado; o shown permanece
+      //    pendente até o teste concluir a transição — fase 'opening').
       confirmModal.open();
       expect(calls).toEqual(['show']);
 
@@ -766,17 +845,16 @@ describe('Modais compartilhados — sequência real', () => {
       confirmModal.close();
       expect(calls).toEqual(['show']);
 
-      // 3) O shown conclui a abertura: o hide autorizado é solicitado. O
-      //    fake ASSÍNCRONO não emite hidden automaticamente — o hidden do
-      //    ciclo de fechamento é despachado manualmente (evento de
-      //    conclusão), exatamente como no teste de sequenciamento.
-      await wait(250);
+      // 3) O teste conclui a abertura (shown): o hide autorizado é
+      //    solicitado exatamente uma vez. A transição de fechamento fica
+      //    pendente até o teste concluí-la.
+      completeNextTransition();
       expect(calls).toEqual(['show', 'hide']);
       expect(confirmModal.visivel()).toBeTrue();
 
-      confirmElement.dispatchEvent(new Event('hidden.bs.modal', { bubbles: true }));
-      // 'hidden' é uma fase do lifecycle (não gera entrada em calls — o
-      // fake só registra show/hide/dispose).
+      // 4) O teste conclui a transição de fechamento (hidden) — a fase do
+      //    lifecycle é atualizada e o modal fica visivelmente oculto.
+      completeNextTransition();
       expect(calls).toEqual(['show', 'hide']);
       expect(confirmModal.visivel()).toBeFalse();
     });
@@ -789,15 +867,16 @@ describe('Modais compartilhados — sequência real', () => {
       confirmModal.open();
       expect(() => fixture.destroy()).not.toThrow();
 
-      // 2) Aguardar o término das transições: o finalize seguro fecha o
-      //    modal autorizado e descarta a instância — sem exceção.
-      //    Sequência do fake assíncrono: show é disparado; o dispose do
-      //    aviso embutido (fase 'hidden') ocorre na destruição do host; o
-      //    teardown de CONFIRMAÇÃO espera o shown e solicita o fechamento
-      //    autorizado (hide, fase 'closing') — o ciclo de fechamento
-      //    completa com o hidden do teste de destruição durante o
-      //    fechamento (o fake não emite hidden por conta própria).
-      await wait(500);
+      // 2) Concluir as transições: o finalize seguro fecha o modal
+      //    autorizado e descarta a instância — sem exceção. Sequência do
+      //    fake determinístico: show é disparado; o dispose do aviso
+      //    embutido (fase 'hidden') ocorre na destruição do host; o
+      //    teardown de CONFIRMAÇÃO espera o shown (1ª transição) e
+      //    solicita o fechamento autorizado (hide, fase 'closing'); a
+      //    2ª transição conclui o ciclo de fechamento e a finalização
+      //    segura descarta a instância.
+      completeNextTransition(); // shown → hide autorizado pelo teardown
+      completeNextTransition(); // hidden → finalize seguro (dispose)
       expect(calls).toEqual(['show', 'dispose', 'hide', 'dispose']);
 
       // 3) Nenhum elemento do modal CONFIRMAÇÃO órfão no body: o elemento
@@ -822,20 +901,20 @@ describe('Modais compartilhados — sequência real', () => {
       const statusModal = fixture.componentInstance.status as StatusModal;
       const confirmFixture = fixture;
 
-      // 1) Abrir A (confirmação) e aguardar shown.
+      // 1) Abrir A (confirmação) e concluir a abertura (shown).
       confirmModal.open();
-      await wait(250);
+      completeNextTransition();
 
-      // 2) Fechar A e aguardar hidden + finalização segura (ciclo completo
-      //    de fechamento — os recursos de A são limpos pelo próprio
-      //    Bootstrap; o dispose do teardown da instância também é
+      // 2) Fechar A e concluir as transições de fechamento + finalização
+      //    segura (ciclo completo — os recursos de A são limpos pelo
+      //    próprio Bootstrap; o dispose do teardown da instância também é
       //    concluído antes do próximo teste).
       confirmModal.close();
-      await wait(400);
+      completeNextTransition(); // hidden → serial liberada, fila drenada
 
-      // 3) Abrir B (aviso) e aguardar shown.
+      // 3) Abrir B (aviso) e concluir sua abertura.
       statusModal.open('Sucesso', 'Registro excluído.');
-      await wait(250);
+      completeNextTransition();
 
       // 4) Destruir o componente A (já fechado — fase 'hidden').
       expect(() => confirmFixture.destroy()).not.toThrow();
@@ -843,7 +922,6 @@ describe('Modais compartilhados — sequência real', () => {
       // 5) B continua aberto: seus recursos do body foram preservados — a
       //    destruição de A não limpou o estado global de forma
       //    indiscriminada.
-      await wait(100);
       const statusElement = (confirmFixture.nativeElement as HTMLElement)
         .ownerDocument
         .querySelector('app-status-modal .modal.fade') as HTMLElement | null;
@@ -864,28 +942,31 @@ describe('Modais compartilhados — sequência real', () => {
 
       const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
 
-      // 1) Abrir A (conclui a abertura), iniciar o fechamento autorizado e
-      //    concluir o ciclo: o hidden encerra a transição (o serial é
-      //    liberado; resta apenas a finalização segura do teardown).
+      // 1) Abrir A e concluir a abertura (shown).
       confirmModal.open();
-      await wait(250);
-      confirmModal.close();
-      await wait(400);
+      completeNextTransition();
 
-      // 2) Agendar a abertura de B e iniciar um novo fechamento autorizado
-      //    (nova transição do fake em andamento), então destruir o
-      //    componente A: a fila é retida até a finalização segura e o
-      //    dispose da confirmação ainda NÃO ocorre.
+      // 2) Iniciar o fechamento autorizado: o hide.bs.modal entra na
+      //    coordenação (serial pendente). A transição de fechamento fica
+      //    pendente — o teste NÃO a conclui.
+      confirmModal.close();
+      expect(calls).toEqual(['show', 'hide']);
+
+      // 3) Agendar a abertura de B (retida pela fila — a serial está
+      //    pendente) e destruir o componente A com a transição de
+      //    fechamento em andamento: a destruição é coordenada com o ciclo
+      //    de vida — o dispose seguro já foi registrado (a finalização do
+      //    elemento ocorre quando o ciclo termina).
       statusModal.open('Sucesso', 'Registro excluído.');
-      confirmModal.close();
-      expect(calls).not.toContain('dispose');
       expect(() => fixture.destroy()).not.toThrow();
+      expect(calls).toEqual(['show', 'hide', 'dispose']);
 
-      // 3) Aguardar a finalização: o teardown conclui e a fila é liberada
-      //    — B (que sobrevive ao teardown) abre exatamente uma vez.
-      await wait(500);
-      const showCount = calls.filter((c) => c === 'show').length;
-      expect(showCount).toBe(2);
+      // 4) Concluir a transição de fechamento: a finalização segura
+      //    conclui (dispose) e a fila é liberada — B (que sobrevive ao
+      //    teardown) abre exatamente UMA vez, sem reexecuções.
+      completeNextTransition();
+      expect(calls.filter((c) => c === 'show').length).toBe(2);
+      expect(calls).toContain('dispose');
       expect(statusModal.visivel()).toBeTrue();
     });
 
@@ -893,13 +974,18 @@ describe('Modais compartilhados — sequência real', () => {
       const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
       const statusModal = fixture.componentInstance.status as StatusModal;
 
-      // 1) Abrir A, concluir o ciclo de fechamento (hidden) e agendar a
-      //    abertura de B após um novo fechamento autorizado em andamento:
-      //    B fica na fila (hold do teardown mantém a fila retida).
+      // 1) Abrir A, concluir o ciclo de fechamento (hidden + finalização
+      //    segura) e agendar a abertura de B após um novo fechamento
+      //    autorizado em andamento: B fica na fila (hold do teardown
+      //    mantém a fila retida).
       confirmModal.open();
-      await wait(250);
+      completeNextTransition(); // shown
       confirmModal.close();
-      await wait(400);
+      // Conclui a finalização segura da transição de fechamento (o dispose
+      // da confirmação só ocorre quando o ciclo termina) antes de agendar o
+      // sucessor — assim o cenário exercita exatamente o cancelamento do
+      // agendamento na destruição.
+      completeNextTransition(); // hidden → serial liberada
       confirmModal.close();
       statusModal.open('Sucesso', 'Registro excluído.');
 
@@ -909,10 +995,84 @@ describe('Modais compartilhados — sequência real', () => {
 
       // 3) Após a finalização segura do teardown, NENHUM show adicional
       //    foi executado: o cancelamento removeu o callback da fila.
-      await wait(500);
       const showCount = calls.filter((c) => c === 'show').length;
       expect(showCount).toBe(1);
       expect(statusModal.visivel()).toBeFalse();
+    });
+
+    it('FECHAMENTO ADIADO DURANTE A ABERTURA: a fila fica bloqueada e o sucessor abre uma única vez após o hidden', () => {
+      // B em fixture SEPARADO (sobrevive à destruição do host).
+      const statusFixture = TestBed.createComponent(StatusModal);
+      statusFixture.detectChanges();
+      const statusModal = statusFixture.componentInstance;
+
+      const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
+
+      // 1) close() durante a fase 'opening': o hide é adiado para o
+      //    shown.bs.modal e a fila global fica bloqueada
+      //    (holdModalQueue) — o modal ainda está visível.
+      confirmModal.open();
+      confirmModal.close();
+      expect(calls).toEqual(['show']);
+
+      // 2) Abertura do sucessor IMEDIATAMENTE após o close(): retida pela
+      //    fila bloqueada — a confirmação ainda não fechou.
+      statusModal.open('Sucesso', 'Registro excluído.');
+      expect(statusModal.visivel()).toBeFalse();
+
+      // 3) O teste conclui a abertura (shown): o hide autorizado é
+      //    solicitado exatamente uma vez e o bloqueio temporário é
+      //    liberado — a coordenação passa a ser o serial de fechamento. O
+      //    body mantém modal-open enquanto o modal (ainda em fechamento)
+      //    está visível e o sucessor permanece fechado.
+      completeNextTransition(); // shown → requestAuthorizedClose()
+      expect(calls).toEqual(['show', 'hide']);
+      expect(document.body.classList.contains('modal-open')).toBeTrue();
+      expect(statusModal.visivel()).toBeFalse();
+
+      // 4) O teste conclui a transição de fechamento (hidden): a serial é
+      //    liberada, a fila é drenada e o sucessor abre exatamente uma vez
+      //    (sem abertura prematura — a fila só é liberada pelo serial no
+      //    hidden; sem duplicação).
+      completeNextTransition(); // hidden → drain
+      expect(calls.filter((c) => c === 'show').length).toBe(2);
+      expect(statusModal.visivel()).toBeTrue();
+    });
+
+    it('destruir o componente durante o fechamento ADIADO: a fila não fica permanentemente presa', async () => {
+      const confirmModal = fixture.componentInstance.confirm as ConfirmModal;
+
+      // 1) close() na fase 'opening': bloqueio temporário adquirido e o
+      //    fechamento adiado aguarda o shown.
+      confirmModal.open();
+      confirmModal.close();
+      expect(calls).toEqual(['show']);
+
+      // 2) Destruir o componente ANTES do shown: o fechamento adiado não
+      //    pode mais ser executado e o bloqueio temporário é liberado na
+      //    destruição (nunca fica pendente para sempre). O dispose seguro
+      //    já é registrado — a finalização do elemento ocorre quando o
+      //    ciclo termina.
+      expect(() => fixture.destroy()).not.toThrow();
+      expect(calls).toEqual(['show', 'dispose']);
+
+      // 3) O teste conclui a transição de abertura (shown): o teardown
+      //    assume a coordenação — o hide autorizado é solicitado quando a
+      //    abertura conclui.
+      completeNextTransition(); // shown → hide autorizado pelo teardown
+      expect(calls).toEqual(['show', 'dispose', 'hide']);
+
+      // 4) O teste conclui a transição de fechamento (hidden): a finalização
+      //    segura descarta a instância e a fila é liberada.
+      completeNextTransition(); // hidden → finalize (dispose)
+      expect(calls).toEqual(['show', 'dispose', 'hide', 'dispose']);
+
+      // 4) A fila está LIVRE — um novo modal abre imediatamente.
+      const freshFixture = TestBed.createComponent(StatusModal);
+      freshFixture.detectChanges();
+      freshFixture.componentInstance.open('Livre', 'A fila não ficou presa.');
+      expect(calls.filter((c) => c === 'show').length).toBe(2);
+      expect(freshFixture.componentInstance.visivel()).toBeTrue();
     });
   });
 });

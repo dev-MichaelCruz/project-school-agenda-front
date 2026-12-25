@@ -9,6 +9,8 @@ import {
 import { NotesService } from './notes.service';
 import { api_service } from '../base-url';
 import { NoteDTO } from '../../models/notes.dto';
+import { saveSession, clearSession } from '../session-storage';
+import { roleEnum } from '../../types/role';
 
 describe('NotesService', () => {
   let service: NotesService;
@@ -26,7 +28,10 @@ describe('NotesService', () => {
     httpMock = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => httpMock.verify());
+  afterEach(() => {
+    httpMock.verify();
+    clearSession();
+  });
 
   it('should be created', () => {
     expect(service).toBeTruthy();
@@ -99,6 +104,60 @@ describe('NotesService', () => {
       });
 
       httpMock.expectOne(`${api_service}/notes/student/1`).flush(dtos);
+    });
+
+    it('inscrição obsoleta de sessão anterior não dispara requisição nem invalida a requisição válida atual', () => {
+      const dtoAlunoB: NoteDTO = {
+        id: 21,
+        studentId: 2,
+        studentName: 'Bruno',
+        authorId: 2,
+        authorName: 'Prof',
+        authorRole: 'TEACHER',
+        title: 'Nota de B',
+        content: 'Conteúdo',
+        type: 'BEHAVIOR',
+        status: 'OPEN',
+        visibleToResponsible: true,
+        createdAt: '2026-01-01T12:00:00Z',
+        updatedAt: '2026-01-01T12:00:00Z',
+        images: [],
+      };
+
+      // 1) Observable criado DURANTE a sessão A, sem subscribe.
+      saveSession({ token: 'token-a', role: roleEnum.TEACHER });
+      const obsSessaoA = service.list(1);
+
+      // 2) Troca para a sessão B com clearCache.
+      saveSession({ token: 'token-b', role: roleEnum.TEACHER });
+      service.clearCache();
+
+      // 3) Requisição Válida da sessão B em voo.
+      service.list(2).subscribe((notas) => {
+        expect(notas.length).toBe(1);
+        expect(service.notes().length).toBe(1);
+      });
+      const reqB = httpMock.expectOne(`${api_service}/notes/student/2`);
+
+      // 4) Subscribe no Observable obsoleto da sessão A: a validação de
+      //    sessão acontece ANTES do incremento de cacheGeneration e da
+      //    requisição — nenhuma requisição antiga é disparada.
+      let emitiuNext = false;
+      let completouSemNext = false;
+      obsSessaoA.subscribe({
+        next: () => (emitiuNext = true),
+        complete: () => (completouSemNext = true),
+      });
+      httpMock.expectNone(`${api_service}/notes/student/1`);
+      // A inscrição obsoleta COMPLETA sem emitir next.
+      expect(completouSemNext).toBeTrue();
+      expect(emitiuNext).toBeFalse();
+
+      // 5) A requisição válida de B conclui: seus dados chegam ao consumidor
+      //    e ao cache — a inscrição obsoleta não a invalidou.
+      reqB.flush([dtoAlunoB]);
+      expect(service.notes().length).toBe(1);
+      expect(service.notes()[0].id).toBe(21);
     });
   });
 

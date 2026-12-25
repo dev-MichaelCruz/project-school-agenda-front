@@ -21,6 +21,7 @@ import {
   consumeAuthorizedClose,
   createBootstrapModal,
   disposeModalSafely,
+  holdModalQueue,
   hasAuthorizedClose,
   markAuthorizedClose,
   modalLifecycleEvents,
@@ -155,6 +156,17 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
    */
   private pendingCloseDuringOpening = false;
 
+  /**
+   * Bloqueio temporário da fila global durante o fechamento ADIADO: entre o
+   * close() em fase 'opening' e a execução do hide() autorizado (no
+   * shown.bs.modal), o modal ainda está visível — sem o bloqueio, outro
+   * modal abriria antes do fechamento efetivo do primeiro. A retenção é
+   * liberada logo após o requestAuthorizedClose() (que assume a coordenação
+   * via beginModalClosing no hide.bs.modal) e em caso de destruição — o
+   * fechamento adiado não pode mais ser executado.
+   */
+  private releaseDeferredClose?: () => void;
+
   private readonly destroyRef = inject(DestroyRef);
 
   /** Controla visibilidade para consumers via signal. */
@@ -195,7 +207,16 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
             // aceito após a transição de abertura concluir.
             if (this.pendingCloseDuringOpening) {
               this.pendingCloseDuringOpening = false;
-              this.requestAuthorizedClose();
+              try {
+                this.requestAuthorizedClose();
+              } finally {
+                // Liberar o bloqueio temporário SOMENTE após o hide ter sido
+                // solicitado: a partir daqui a coordenação é do serial de
+                // fechamento (beginModalClosing no hide.bs.modal). A liberação
+                // é garantida mesmo em caso de exceção.
+                this.releaseDeferredClose?.();
+                this.releaseDeferredClose = undefined;
+              }
             }
             break;
 
@@ -285,6 +306,11 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
     // transição de abertura não termina — o fechamento autorizado é
     // adiado para o shown.bs.modal (coordenado pelo lifecycle).
     if (this.modalPhase === 'opening') {
+      // Bloqueia a fila global DURANTE o intervalo de fechamento adiado:
+      // até o hide() autorizado ser solicitado, este modal permanece
+      // visível e nenhum sucessor pode abrir. Chamadas repetidas de close()
+      // não adquiram bloqueios adicionais (??=).
+      this.releaseDeferredClose ??= holdModalQueue();
       this.pendingCloseDuringOpening = true;
       return;
     }
@@ -324,16 +350,25 @@ export class ConfirmModal implements AfterViewInit, OnDestroy {
     // Um fechamento adiado durante a abertura não pode mais ser executado.
     this.pendingCloseDuringOpening = false;
 
-    // Destruição coordenada com o ciclo de vida do Bootstrap: a instância
-    // só é descartada quando a transição em andamento termina (nenhum
-    // callback assíncrono acessa uma instância destruída). Os listeners de
-    // finalização sobrevivem à destruição do componente (não são vinculados
-    // ao DestroyRef).
-    disposeModalSafely(
-      this.modalElement.nativeElement,
-      this.modalInstance,
-      this.modalPhase,
-    );
+    try {
+      // Destruição coordenada com o ciclo de vida do Bootstrap: a instância
+      // só é descartada quando a transição em andamento termina (nenhum
+      // callback assíncrono acessa uma instância destruída). Os listeners de
+      // finalização sobrevivem à destruição do componente (não são vinculados
+      // ao DestroyRef).
+      disposeModalSafely(
+        this.modalElement.nativeElement,
+        this.modalInstance,
+        this.modalPhase,
+      );
+    } finally {
+      // Libera o bloqueio temporário da fila APENAS depois de assumir a
+      // destruição segura: se a destruição for coordenada (transição em
+      // andamento), a finalização segura retem a fila; em caso de exceção a
+      // fila nunca fica permanentemente presa.
+      this.releaseDeferredClose?.();
+      this.releaseDeferredClose = undefined;
+    }
 
     this.modalInstance = null;
   }

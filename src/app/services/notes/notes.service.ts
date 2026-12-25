@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Note, NoteDTO } from '../../models/notes.dto';
-import { Observable, defer, filter, map, tap } from 'rxjs';
+import { Observable, defer, EMPTY, filter, map, tap } from 'rxjs';
 import { api_service } from '../base-url';
 import { currentSessionToken } from '../session-storage';
 import { discardIfStaleSession } from '../current-session';
@@ -82,6 +82,17 @@ export class NotesService {
     const originToken = currentSessionToken();
 
     return defer(() => {
+      // Inscrição obsoleta de sessão anterior: a validação acontece ANTES
+      // do incremento de cacheGeneration e da requisição — uma inscrição
+      // tardia de uma sessão antiga não pode invalidar uma requisição
+      // legítima da sessão atual. O Observable completa sem emitir next,
+      // sem disparar HTTP e sem tocar no cache (não retorna of([]) nem
+      // limpa nada). A troca de sessão DURANTE a requisição continua
+      // protegida por discardIfStaleSession no pipeline.
+      if (currentSessionToken() !== originToken) {
+        return EMPTY;
+      }
+
       // Geração capturada na INSCRIÇÃO: uma nova carga ou um clearCache
       // posteriores tornam esta leitura obsoleta (a resposta é interrompida
       // na entrada, sem efeitos colaterais).
