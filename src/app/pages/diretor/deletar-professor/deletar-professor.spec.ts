@@ -5,11 +5,12 @@ import { provideHttpClientTesting, HttpTestingController } from '@angular/common
 
 import { DeletarProfessor } from './deletar-professor';
 import { TeacherResponseDTO } from '../../../models/teacher.dto';
+import { api_service } from '../../../services/base-url';
 
 const mockTeacher = (): TeacherResponseDTO => ({
   teacherId: 1,
   userId: 1,
-  name: 'JoÃ£o Silva',
+  name: 'João Silva',
   email: 'joao@test.com',
   classrooms: [],
 });
@@ -44,7 +45,7 @@ describe('DeletarProfessor', () => {
     expect(component.estadoDados()).toBe('idle');
     expect(component.busca).toBe('');
     expect(component.professorSelecionado).toBeNull();
-    expect(component.toastVisivel).toBe(false);
+    expect(component.toastVisivel()).toBeFalse();
     expect(component.erroExclusao()).toBe('');
   });
 
@@ -52,10 +53,10 @@ describe('DeletarProfessor', () => {
     // ngOnInit é disparado pelo fixture.detectChanges() abaixo (zoneless).
     fixture.detectChanges();
 
-    const req = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers');
+    const req = httpMock.expectOne(`${api_service}/director/teachers`);
     expect(req.request.method).toBe('GET');
     req.flush([
-      { teacherId: 1, name: 'JoÃ£o Silva', email: 'joao@test.com' },
+      { teacherId: 1, name: 'João Silva', email: 'joao@test.com' },
       { teacherId: 2, name: 'Maria Santos', email: 'maria@test.com' }
     ]);
 
@@ -66,7 +67,7 @@ describe('DeletarProfessor', () => {
   it('should handle error when loading teachers fails', () => {
     fixture.detectChanges();
 
-    const req = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers');
+    const req = httpMock.expectOne(`${api_service}/director/teachers`);
     req.flush('Erro ao carregar', { status: 500, statusText: 'Server Error' });
 
     expect(component.estadoDados()).toBe('error');
@@ -90,12 +91,12 @@ describe('DeletarProfessor', () => {
 
     component.confirmarDelete();
 
-    const req = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers/1');
+    const req = httpMock.expectOne(`${api_service}/director/teachers/1`);
     expect(req.request.method).toBe('DELETE');
     req.flush(null);
 
-    expect(component.toastVisivel).toBe(true);
-    expect(component.toastMensagem).toContain('JoÃ£o Silva');
+    expect(component.toastVisivel()).toBeTrue();
+    expect(component.toastMensagem()).toContain('João Silva');
   });
 
   it('should handle error when deleting teacher fails', () => {
@@ -104,7 +105,7 @@ describe('DeletarProfessor', () => {
 
     component.confirmarDelete();
 
-    const req = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers/1');
+    const req = httpMock.expectOne(`${api_service}/director/teachers/1`);
     req.flush('Erro ao deletar', { status: 500, statusText: 'Server Error' });
 
     expect(component.erroExclusao()).toBeTruthy();
@@ -127,7 +128,7 @@ describe('DeletarProfessor', () => {
     // Exclusão de A inicia (requisição pendente).
     component.abrirModal(professorA);
     component.confirmarDelete();
-    const reqA = httpMock.expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers/1');
+    const reqA = httpMock.expectOne(`${api_service}/director/teachers/1`);
 
     // Guard de contexto: enquanto a exclusão de A está pendente, abrir a
     // confirmação de B é bloqueado — a resposta de A não pode agir no
@@ -143,11 +144,11 @@ describe('DeletarProfessor', () => {
   });
 
   it('should close toast and focus heading', () => {
-    component.toastVisivel = true;
-    
+    component.toastVisivel.set(true);
+
     component.fecharMensagem();
 
-    expect(component.toastVisivel).toBe(false);
+    expect(component.toastVisivel()).toBeFalse();
   });
 
   it('should prevent duplicate loading requests', () => {
@@ -165,19 +166,19 @@ describe('DeletarProfessor', () => {
     httpMock.expectNone(() => true);
   });
 
-  it('deve extrair mensagem do corpo object na falha de exclusÃ£o', () => {
+  it('deve extrair mensagem do corpo object na falha de exclusão', () => {
     component.professorSelecionado = mockTeacher();
 
     component.confirmarDelete();
 
     httpMock
-      .expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers/1')
-      .flush({ message: 'Professor nÃ£o encontrado' }, { status: 404, statusText: 'Not Found' });
+      .expectOne(`${api_service}/director/teachers/1`)
+      .flush({ message: 'Professor não encontrado' }, { status: 404, statusText: 'Not Found' });
 
-    expect(component.erroExclusao()).toBe('Professor nÃ£o encontrado');
+    expect(component.erroExclusao()).toBe('Professor não encontrado');
   });
 
-  it('deve mostrar o modal via instÃ¢ncia Bootstrap ao abrir e escondÃª-lo apÃ³s excluir', () => {
+  it('deve mostrar o modal via instância Bootstrap ao abrir e escondê-lo após excluir', () => {
     const show = jasmine.createSpy('show');
     const hide = jasmine.createSpy('hide');
     // O stub do Bootstrap precisa existir antes do primeiro cycle, quando
@@ -195,7 +196,7 @@ describe('DeletarProfessor', () => {
       // ngOnInit é disparado pelo primeiro fixture.detectChanges() (zoneless).
       fixture.detectChanges();
       httpMock
-        .expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers')
+        .expectOne(`${api_service}/director/teachers`)
         .flush([]);
       fixture.autoDetectChanges();
 
@@ -204,11 +205,11 @@ describe('DeletarProfessor', () => {
 
       component.confirmarDelete();
       httpMock
-        .expectOne('https://p01--apischoolagenda--gfz82mmxptyg.code.run/api/director/teachers/1')
+        .expectOne(`${api_service}/director/teachers/1`)
         .flush(null);
 
       expect(hide).toHaveBeenCalled();
-      expect(component.toastVisivel).toBe(true);
+      expect(component.toastVisivel()).toBeTrue();
     } finally {
       delete (globalThis as { bootstrap?: unknown }).bootstrap;
     }

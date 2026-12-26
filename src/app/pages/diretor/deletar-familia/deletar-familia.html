@@ -10,9 +10,9 @@
   </header>
 
   <!-- TOAST -->
-  @if (toastVisivel) {
+  @if (toastVisivel()) {
     <div class="alert alert-success d-flex align-items-center justify-content-between gap-3" role="status" aria-live="polite" aria-atomic="true">
-      <p class="mb-0">{{ toastMensagem }}</p>
+      <p class="mb-0">{{ toastMensagem() }}</p>
       <button type="button" class="btn-close flex-shrink-0" aria-label="Fechar mensagem" (click)="fecharMensagem()"></button>
     </div>
   }

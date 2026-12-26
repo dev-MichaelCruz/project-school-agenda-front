@@ -38,9 +38,9 @@ export class DeletarFamilia implements OnInit {
 
   familiaSelecionada: FamilyResponseDTO | null = null;
 
-  toastVisivel = false;
+  readonly toastVisivel = signal(false);
 
-  toastMensagem = '';
+  readonly toastMensagem = signal('');
   erroExclusao = signal('');
 
   /** Bloqueia exclusões duplicadas enquanto a requisição está pendente. */
@@ -50,7 +50,7 @@ export class DeletarFamilia implements OnInit {
   readonly confirmModal?: ConfirmModal;
 
   fecharMensagem(): void {
-    this.toastVisivel = false;
+    this.toastVisivel.set(false);
     focusMainHeading();
   }
 
@@ -107,9 +107,9 @@ export class DeletarFamilia implements OnInit {
           // O signal do service já sincroniza a lista localmente via tap.
           this.confirmModal?.close();
 
-          this.toastMensagem = `${nome} foi deletada com sucesso`;
+          this.toastMensagem.set(`${nome} foi deletada com sucesso`);
 
-          this.toastVisivel = true;
+          this.toastVisivel.set(true);
 
           focusMainHeading();
         },

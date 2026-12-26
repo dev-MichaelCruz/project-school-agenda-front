@@ -37,9 +37,9 @@ export class DeletarProfessor implements OnInit {
 
   professorSelecionado: TeacherResponseDTO | null = null;
 
-  toastVisivel = false;
+  readonly toastVisivel = signal(false);
 
-  toastMensagem = '';
+  readonly toastMensagem = signal('');
   erroExclusao = signal('');
 
   /** Bloqueia exclusões duplicadas enquanto a requisição está pendente. */
@@ -49,7 +49,7 @@ export class DeletarProfessor implements OnInit {
   readonly confirmModal?: ConfirmModal;
 
   fecharMensagem(): void {
-    this.toastVisivel = false;
+    this.toastVisivel.set(false);
     focusMainHeading();
   }
 
@@ -104,9 +104,9 @@ export class DeletarProfessor implements OnInit {
           // O signal do service já sincroniza a lista localmente via tap.
           this.confirmModal?.close();
 
-          this.toastMensagem = `O professor ${nome} foi deletado com sucesso`;
+          this.toastMensagem.set(`O professor ${nome} foi deletado com sucesso`);
 
-          this.toastVisivel = true;
+          this.toastVisivel.set(true);
 
           focusMainHeading();
         },
