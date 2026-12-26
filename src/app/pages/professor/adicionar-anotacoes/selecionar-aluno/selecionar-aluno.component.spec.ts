@@ -54,6 +54,13 @@ describe('SelecionarAlunoComponent', () => {
     expect(spy).toHaveBeenCalledWith(aluno);
   });
 
+  it('deve exibir o título com acentuação correta', () => {
+    const h2 = (fixture.nativeElement as HTMLElement)
+      .querySelector('h2');
+
+    expect(h2?.textContent).toContain('Selecione criança');
+  });
+
   it('deve emitir voltar e atualizar', () => {
     const voltarSpy = jasmine.createSpy('voltar');
     const atualizarSpy = jasmine.createSpy('atualizar');

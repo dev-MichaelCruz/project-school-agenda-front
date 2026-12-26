@@ -48,6 +48,13 @@ describe('SelecionarTurmaComponent', () => {
     expect(spy).toHaveBeenCalledWith(turma);
   });
 
+  it('deve exibir o título com acentuação correta', () => {
+    const h2 = (fixture.nativeElement as HTMLElement)
+      .querySelector('h2');
+
+    expect(h2?.textContent).toContain('Gerenciar anotações');
+  });
+
   it('deve emitir atualizar', () => {
     const spy = jasmine.createSpy('atualizar');
     component.atualizar.subscribe(spy);
